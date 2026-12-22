@@ -164,6 +164,61 @@ TEST(Pca, RecoversCorrelatedMotion) {
     EXPECT_GT(worstError(truth, LinearFiller().fill(masked)), 70);
 }
 
+/// Four markers on one tumbling body, one of them hidden.
+Sequence tumbling(std::size_t frames) {
+    return record(frames, {onTumblingBody({60, 10, 0}), onTumblingBody({-50, 0, 20}), onTumblingBody({0, 70, -30}),
+                           onTumblingBody({10, -40, 50}), onTumblingBody({-30, 40, 60})});
+}
+
+TEST(Neighbour, RecoversMarkerOnTumblingBody) {
+    const Sequence truth = tumbling(600);
+    EXPECT_LT(worstError(truth, NeighbourFiller().fill(hide(truth, 0, 100, 400))), 0.2);
+    EXPECT_LT(worstError(truth, NeighbourFiller().fill(hide(truth, 0, 0, 300))), 0.2) << "gap at the start";
+    EXPECT_LT(worstError(truth, NeighbourFiller().fill(hide(truth, 0, 300, 600))), 0.2) << "gap at the end";
+}
+
+TEST(Neighbour, KeepsGoingWhenHelpersComeAndGo) {
+    // No helper is visible for the whole gap, which makes the combined method fall back to
+    // cubic. Three are always visible in any one frame.
+    const Sequence truth = tumbling(600);
+    Sequence masked = hide(truth, 0, 100, 400);
+    masked = hide(hide(hide(hide(masked, 1, 120, 160), 2, 180, 220), 3, 240, 280), 4, 300, 340);
+    const auto errorOnMarker0 = [&](const Filler& filler) {
+        const Sequence filled = filler.fill(masked);
+        double worst = 0;
+        for (std::size_t t = 0; t < 600; ++t) worst = std::max<double>(worst, length(filled.point(t, 0) - truth.point(t, 0)));
+        return worst;
+    };
+    EXPECT_LT(errorOnMarker0(NeighbourFiller()), 0.2);
+    EXPECT_LT(errorOnMarker0(BlendedFiller()), 0.5);
+    EXPECT_GT(errorOnMarker0(CombinedFiller()), 20);
+}
+
+TEST(Neighbour, LearnsHowAMarkerShiftsAsItsNeighboursBend) {
+    // The helpers' shape changes with one signal, and the marker moves with it.
+    std::vector<Path> paths{[](double t) { return vec(100 + 3 * t, 40 * std::sin(0.05 * t), 0); }};
+    for (int k = 0; k < 5; ++k) {
+        paths.push_back([k](double t) {
+            return vec(60 * k + 3 * t, (k == 4 ? 30 : 0) * std::sin(0.05 * t), 80 * (k % 2) + 50 * (k == 3));
+        });
+    }
+    const Sequence truth = record(800, paths);
+    const Sequence masked = hide(truth, 0, 200, 420);
+    EXPECT_LT(worstError(truth, NeighbourFiller().fill(masked)) * 4, worstError(truth, RigidFiller().fill(masked)));
+}
+
+TEST(Blended, FollowsWhicheverMethodSuitsTheGap) {
+    // Alone, a marker can only be interpolated. A short gap on a smooth path suits cubic.
+    const Sequence lone = record(600, {kCurve});
+    const Sequence shortGap = hide(lone, 0, 280, 300);
+    EXPECT_LT(worstError(lone, BlendedFiller().fill(shortGap)), 0.5);
+    // With others on the same body, a long gap suits its neighbours.
+    const Sequence together = tumbling(600);
+    const Sequence longGap = hide(together, 0, 150, 400);
+    EXPECT_LT(worstError(together, BlendedFiller().fill(longGap)), 0.5);
+    EXPECT_GT(worstError(together, CubicFiller().fill(longGap)), 20);
+}
+
 class EveryBaseline : public testing::TestWithParam<std::size_t> {
 protected:
     std::unique_ptr<Filler> filler = std::move(allBaselines()[GetParam()]);

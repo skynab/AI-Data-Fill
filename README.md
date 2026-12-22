@@ -31,6 +31,8 @@ This generates synthetic motion, hides points, fills them with every method and 
 | `rigid` | Moves with the visible markers that stay at a constant distance |
 | `pca` | Low-rank reconstruction fitted to the recording |
 | `combined` | `rigid` or `cubic`, chosen for each gap |
+| `neighbour` | Learns from the recording where the marker sits relative to the markers that move with it |
+| `blended` | Averages `linear`, `cubic` and `neighbour`, weighted by the error each is expected to have |
 
 Synthetic scores check the code; they do not predict accuracy on real captures.
 

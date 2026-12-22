@@ -69,6 +69,8 @@ TEST(GapModel, UntrainedModelIsItsStartingFill) {
     EXPECT_EQ(linear.points(), LinearFiller().fill(masked).points());
     const Sequence combined = ModelFiller(smallModel(false, Base::combined), torch::kCPU).fill(masked);
     EXPECT_EQ(combined.points(), CombinedFiller().fill(masked).points());
+    const Sequence blended = ModelFiller(smallModel(false, Base::blended), torch::kCPU).fill(masked);
+    EXPECT_EQ(blended.points(), BlendedFiller().fill(masked).points());
 }
 
 TEST(GapModel, KeepsMeasuredPointsAndSkipsMarkersNeverMeasured) {

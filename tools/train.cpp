@@ -33,7 +33,8 @@ constexpr const char* kUsage =
     "  --architecture S  convolution or attention (default convolution)\n"
     "  --width N         model channels (default 256, or 128 for attention)\n"
     "  --blocks N        model layers (default 8, or 4 for attention)\n"
-    "  --base NAME       fill the model corrects: linear or combined (default combined)\n"
+    "  --base NAME       fill the model corrects: linear, combined or\n"
+    "                    blended (default combined)\n"
     "  --rate F          peak learning rate (default 0.001)\n"
     "  --velocity F      weight of the velocity loss (default 5)\n"
     "  --max-gap N       longest gap in frames (default 60)\n"
@@ -73,6 +74,7 @@ int run(int argc, char** argv) {
             const std::string name = value;
             if (name == "linear") config.base = Base::linear;
             else if (name == "combined") config.base = Base::combined;
+            else if (name == "blended") config.base = Base::blended;
             else throw std::invalid_argument("bad value for --base");
         }
         else if (option == "--rate") rate = parseReal(option, value);
@@ -186,8 +188,9 @@ int run(int argc, char** argv) {
     const LinearFiller linear;
     const CubicFiller cubic;
     const CombinedFiller combined;
+    const BlendedFiller blended;
     const ModelFiller trained(model, device);
-    for (const Filler* filler : std::initializer_list<const Filler*>{&linear, &cubic, &combined, &trained}) {
+    for (const Filler* filler : std::initializer_list<const Filler*>{&linear, &cubic, &combined, &blended, &trained}) {
         reports.push_back(evaluate(checkSource, *filler, mask, deriveSeed(seed, 3)));
     }
     std::printf("\nSaved %s\n\n%s", out.c_str(), formatComparison(reports).c_str());

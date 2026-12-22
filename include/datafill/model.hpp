@@ -16,7 +16,7 @@
 namespace datafill {
 
 /// The fill the model starts from and corrects. Saved in model files: do not renumber.
-enum class Base : std::int64_t { linear = 0, combined = 1 };
+enum class Base : std::int64_t { linear = 0, combined = 1, blended = 2 };
 
 /// What the model sees for one sequence, built from measured points only.
 struct ModelInput {

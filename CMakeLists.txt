@@ -27,6 +27,7 @@ endif()
 find_package(Eigen3 REQUIRED NO_MODULE)
 
 add_library(datafill
+  src/blended.cpp
   src/csv.cpp
   src/dataset.cpp
   src/evaluator.cpp

@@ -54,6 +54,7 @@ Sequence startingFill(const Sequence& masked, Base base) {
     switch (base) {
         case Base::linear: return LinearFiller().fill(masked);
         case Base::combined: return CombinedFiller().fill(masked);
+        case Base::blended: return BlendedFiller().fill(masked);
     }
     throw std::invalid_argument("unknown starting fill");
 }
@@ -213,7 +214,7 @@ GapModel loadModel(const std::string& path) try {
     config.blocks = values[2].item<std::int64_t>();
     // Files from before the starting fill was a setting always used linear.
     const std::int64_t base = values.numel() > 3 ? values[3].item<std::int64_t>() : 0;
-    if (base != 0 && base != 1) throw std::runtime_error("the model file uses an unknown starting fill");
+    if (base < 0 || base > 2) throw std::runtime_error("the model file uses an unknown starting fill");
     config.base = static_cast<Base>(base);
     if (values.numel() > 5) {
         const std::int64_t architecture = values[4].item<std::int64_t>();

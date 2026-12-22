@@ -22,7 +22,8 @@ constexpr const char* kUsage =
     "Measured points are written back unchanged.\n"
     "  --in FILE       recording to fill\n"
     "  --out FILE      where to write the result; must not exist yet\n"
-    "  --method NAME   hold, linear, cubic, rigid, pca or combined (default combined)\n"
+    "  --method NAME   hold, linear, cubic, rigid, pca, combined, neighbour or blended\n"
+    "                  (default combined)\n"
     "  --model FILE    fill with a trained model instead (needs a build with DATAFILL_BUILD_MODEL)\n";
 
 std::size_t countMissing(const datafill::Sequence& s) {

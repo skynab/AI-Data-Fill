@@ -20,7 +20,7 @@ namespace {
 constexpr const char* kUsage =
     "Usage: datafill_eval [options]\n"
     "  --method NAME   show one method in detail: hold, linear, cubic, rigid, pca,\n"
-    "                  combined or model (default: compare them all)\n"
+    "                  combined, neighbour, blended or model (default: compare them all)\n"
     "  --model FILE    include a trained model (needs a build with DATAFILL_BUILD_MODEL)\n"
     "  --data DIR      score on a dataset instead of synthetic motion\n"
     "  --split NAME    part of the dataset to use: training, validation or test\n"

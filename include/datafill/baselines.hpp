@@ -107,6 +107,35 @@ private:
     PcaConfig config_;
 };
 
+/// Predicts each missing marker from the markers that move with it.
+///
+/// For every set of helpers visible during a gap, it learns from the rest of the recording
+/// where the marker sits relative to them, and how that shifts as they move among
+/// themselves. With no helpers it uses the marker's usual place on the body. Based on the
+/// idea of weighting nearby markers in Gloersen and Federolf (2016), but it regresses on
+/// aligned helpers instead of using principal components. Frames with too little visible
+/// to go on are linear.
+class NeighbourFiller : public Filler {
+public:
+    std::string name() const override { return "neighbour"; }
+
+protected:
+    void predict(const Sequence& input, Sequence& output) const override;
+};
+
+/// Averages the linear, cubic and neighbour fills, weighted by the error each one is
+/// expected to have at that point.
+///
+/// The errors are measured on the recording being filled, by hiding points that are known.
+/// So there is no fixed gap length at which it changes method.
+class BlendedFiller : public Filler {
+public:
+    std::string name() const override { return "blended"; }
+
+protected:
+    void predict(const Sequence& input, Sequence& output) const override;
+};
+
 /// The hold method followed by the baselines, with default settings.
 std::vector<std::unique_ptr<Filler>> allBaselines();
 
