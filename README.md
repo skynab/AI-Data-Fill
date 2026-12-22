@@ -1,2 +1,52 @@
 # AI-Data-Fill
 A toy repository for trying to convert clean marker based motion capture data files into training data for an AI data filling method.
+
+See [PLAN.md](PLAN.md) for the approach and current status.
+
+## Build and test
+
+Needs CMake 3.20+, a C++20 compiler, Eigen and GoogleTest (`brew install eigen googletest`).
+
+```bash
+cmake -S . -B build
+cmake --build build
+ctest --test-dir build -j4
+```
+
+Add `-DDATAFILL_SANITIZE=ON` for address and undefined-behaviour checks, or `-DDATAFILL_BUILD_TESTS=OFF` to build without GoogleTest.
+
+## Compare methods
+
+```bash
+./build/datafill_eval --max-gap 60 --fraction 0.1
+```
+
+This generates synthetic motion, hides points, fills them with every method and prints the errors side by side: by gap length, by markers missing at once, and by whether the gap touches the start or end. Add `--method rigid` to see all the metrics for one method.
+
+| Method | How it fills a gap |
+|---|---|
+| `hold` | Repeats the last measured position (reference only) |
+| `linear` | Straight line across the gap |
+| `cubic` | Natural cubic spline through the measured points |
+| `rigid` | Moves with the visible markers that stay at a constant distance |
+| `pca` | Low-rank reconstruction fitted to the recording |
+| `combined` | `rigid` or `cubic`, chosen for each gap |
+
+Synthetic scores check the code; they do not predict accuracy on real captures.
+
+## Train the model
+
+The model is optional and needs [LibTorch](https://download.pytorch.org/libtorch/cpu/libtorch-macos-arm64-2.12.0.zip) unpacked at `third_party/libtorch` (tested with 2.12.0 on an Apple Silicon Mac). For a copy elsewhere, pass `-DCMAKE_PREFIX_PATH=/path/to/libtorch`.
+
+```bash
+cmake -S . -B build -DDATAFILL_BUILD_MODEL=ON
+cmake --build build
+./build/datafill_train --out models/first.pt
+./build/datafill_eval --model models/first.pt
+```
+
+Training uses a GPU if there is one. The model learns a correction to the `combined` fill; `--base linear` starts from linear interpolation instead. The defaults take about 15 minutes on an M1 Pro. `--help` lists the options.
+
+## Add a method
+
+Derive from `Filler` in `include/datafill/filler.hpp` and implement `predict()`. The base class keeps measured points unchanged and hides missing values from the method. To read a new file format, implement `SequenceSource` in `include/datafill/sequence.hpp`.

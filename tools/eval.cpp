@@ -1,0 +1,71 @@
+// Scores the gap-filling methods on synthetic data.
+
+#include <cstdio>
+#include <memory>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+#include "datafill/baselines.hpp"
+#include "datafill/evaluator.hpp"
+#include "datafill/synthetic.hpp"
+#include "options.hpp"
+#ifdef DATAFILL_WITH_MODEL
+#include "datafill/model.hpp"
+#endif
+
+namespace {
+
+constexpr const char* kUsage =
+    "Usage: datafill_eval [options]\n"
+    "  --method NAME   show one method in detail: hold, linear, cubic, rigid, pca,\n"
+    "                  combined or model (default: compare them all)\n"
+    "  --model FILE    include a trained model (needs a build with DATAFILL_BUILD_MODEL)\n"
+    "  --sequences N   number of synthetic sequences (default 20)\n"
+    "  --frames N      frames per sequence (default 1000)\n"
+    "  --max-gap N     longest gap in frames (default 60)\n"
+    "  --fraction F    share of points to hide (default 0.1)\n"
+    "  --seed N        seed for the motion and the gaps (default 1)\n";
+
+int run(int argc, char** argv) {
+    using namespace datafill;
+    SyntheticConfig synthetic;
+    MaskConfig mask;
+    std::string method, modelPath;
+    const bool proceed = parseOptions(argc, argv, kUsage, [&](const std::string& option, const char* value) {
+        if (option == "--method") method = value;
+        else if (option == "--model") modelPath = value;
+        else if (option == "--sequences") synthetic.sequences = parseInteger<std::size_t>(option, value);
+        else if (option == "--frames") synthetic.frames = parseInteger<std::size_t>(option, value);
+        else if (option == "--max-gap") mask.maxGap = parseInteger<std::size_t>(option, value);
+        else if (option == "--fraction") mask.targetFraction = parseReal(option, value);
+        else if (option == "--seed") synthetic.seed = parseInteger<std::uint64_t>(option, value);
+        else return false;
+        return true;
+    });
+    if (!proceed) return 0;
+    if (synthetic.sequences == 0) throw std::invalid_argument("--sequences must be at least 1");
+
+    std::vector<std::unique_ptr<Filler>> fillers = allBaselines();
+    if (!modelPath.empty()) {
+#ifdef DATAFILL_WITH_MODEL
+        fillers.push_back(std::make_unique<ModelFiller>(loadModel(modelPath), bestDevice()));
+#else
+        throw std::invalid_argument("this build has no model support; configure with -DDATAFILL_BUILD_MODEL=ON");
+#endif
+    }
+
+    const SyntheticSource source(synthetic);
+    std::vector<Report> reports;
+    for (const auto& filler : fillers) {
+        if (!method.empty() && filler->name() != method) continue;
+        reports.push_back(evaluate(source, *filler, mask, synthetic.seed));
+    }
+    if (reports.empty()) throw std::invalid_argument("unknown method " + method);
+    std::fputs((method.empty() ? formatComparison(reports) : formatReport(reports.front())).c_str(), stdout);
+    return 0;
+}
+
+}  // namespace
+
+int main(int argc, char** argv) { return datafill::runTool(run, argc, argv, kUsage); }

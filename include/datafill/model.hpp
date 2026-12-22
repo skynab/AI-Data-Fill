@@ -1,0 +1,95 @@
+#pragma once
+
+// Needs LibTorch. Built only when DATAFILL_BUILD_MODEL is on.
+
+#include <torch/torch.h>
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+#include "datafill/filler.hpp"
+#include "datafill/masker.hpp"
+#include "datafill/sequence.hpp"
+
+namespace datafill {
+
+/// The fill the model starts from and corrects. Saved in model files: do not renumber.
+enum class Base : std::int64_t { linear = 0, combined = 1 };
+
+/// What the model sees for one sequence, built from measured points only.
+struct ModelInput {
+    torch::Tensor features;  ///< (channels, frames)
+    torch::Tensor base;      ///< (3 * markers, frames): the starting fill, mm.
+    torch::Tensor scale;     ///< (markers, frames): how far the model may move each point. 0 where measured.
+};
+
+ModelInput makeModelInput(const Sequence& masked, Base base);
+
+struct ModelConfig {
+    std::int64_t markers = 0;
+    std::int64_t width = 256;
+    std::int64_t blocks = 8;
+    Base base = Base::combined;
+};
+
+/// Temporal convolutional network that predicts a correction to a baseline fill.
+///
+/// Each marker has its own input and output channels, so marker order must be the same in
+/// every sequence. It is fully convolutional, so it accepts sequences of any length.
+class GapModelImpl : public torch::nn::Module {
+public:
+    explicit GapModelImpl(ModelConfig config);
+
+    /// (batch, channels, frames) and (batch, markers, frames) to a correction in mm,
+    /// (batch, 3 * markers, frames). An untrained model returns zero.
+    torch::Tensor forward(const torch::Tensor& features, const torch::Tensor& scale);
+
+    const ModelConfig& config() const { return config_; }
+
+private:
+    ModelConfig config_;
+    torch::nn::Conv1d input_{nullptr}, output_{nullptr};
+    torch::nn::ModuleList temporal_, norms_, widen_, narrow_;
+};
+TORCH_MODULE(GapModel);
+
+void saveModel(const GapModel& model, const std::string& path);
+GapModel loadModel(const std::string& path);
+
+/// A GPU if there is one, otherwise the CPU.
+torch::Device bestDevice();
+
+class ModelFiller : public Filler {
+public:
+    ModelFiller(GapModel model, torch::Device device);
+    std::string name() const override { return "model"; }
+
+protected:
+    void predict(const Sequence& input, Sequence& output) const override;
+
+private:
+    mutable GapModel model_;  // Running a LibTorch module is not a const operation.
+    torch::Device device_;
+};
+
+struct Batch {
+    torch::Tensor features;  ///< (batch, channels, frames)
+    torch::Tensor scale;     ///< (batch, markers, frames)
+    torch::Tensor target;    ///< (batch, 3 * markers, frames): true position minus the starting fill, mm.
+    torch::Tensor hidden;    ///< (batch, markers, frames): 1 for hidden points with a known true position.
+    torch::Tensor known;     ///< (batch, markers, frames): 1 where the true position is known.
+
+    Batch to(torch::Device device) const;
+};
+
+/// Random windows, each turned about the vertical axis and masked. The same arguments
+/// always give the same batch.
+Batch makeBatch(const std::vector<Sequence>& sequences, std::size_t batchSize, std::size_t window,
+                const MaskConfig& mask, Base base, std::uint64_t seed);
+
+/// Mean position error over hidden points, plus `velocityWeight` times the mean error in
+/// frame-to-frame movement over the steps that touch one. Both are in mm.
+torch::Tensor gapLoss(const torch::Tensor& correction, const Batch& batch, double velocityWeight);
+
+}  // namespace datafill
