@@ -47,7 +47,7 @@ The project is C++ throughout: data handling, baselines, evaluation, training an
 | Evaluator | Scores any filler on identical masked data |
 | Trainer | Model, losses, checkpoints |
 | Command-line tools | Fill a file, run an evaluation, train |
-| Viewer | Shows raw and filled markers in 3D for checking by eye; see [VIEWER.md](VIEWER.md) (planned) |
+| Viewer | Shows raw and filled markers in 3D for checking by eye; see [VIEWER.md](VIEWER.md) |
 
 The reader interface keeps the unknown dataset format out of the rest of the code.
 

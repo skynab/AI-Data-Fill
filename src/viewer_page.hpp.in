@@ -1,0 +1,7 @@
+#pragma once
+
+// Generated from src/viewer_page.html. In parts, as some compilers limit the length of a string.
+namespace datafill {
+inline constexpr const char* kViewerPage[] = {
+@VIEWER_PAGE_PARTS@};
+}  // namespace datafill

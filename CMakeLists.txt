@@ -26,6 +26,19 @@ endif()
 
 find_package(Eigen3 REQUIRED NO_MODULE)
 
+# The viewer page is a normal HTML file, built into the library as a list of strings.
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS src/viewer_page.html)
+file(READ src/viewer_page.html page)
+string(LENGTH "${page}" page_length)
+set(VIEWER_PAGE_PARTS "")
+set(part_start 0)
+while(part_start LESS page_length)
+  string(SUBSTRING "${page}" ${part_start} 8000 part)
+  string(APPEND VIEWER_PAGE_PARTS "R\"PAGE(${part})PAGE\",\n")
+  math(EXPR part_start "${part_start} + 8000")
+endwhile()
+configure_file(src/viewer_page.hpp.in generated/viewer_page.hpp @ONLY)
+
 add_library(datafill
   src/blended.cpp
   src/csv.cpp
@@ -37,14 +50,17 @@ add_library(datafill
   src/pca.cpp
   src/rigid.cpp
   src/sequence.cpp
-  src/synthetic.cpp)
-target_include_directories(datafill PUBLIC include)
+  src/synthetic.cpp
+  src/viewer.cpp)
+target_include_directories(datafill PUBLIC include PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/generated)
 target_link_libraries(datafill PRIVATE Eigen3::Eigen)
 
 add_executable(datafill_eval tools/eval.cpp)
 target_link_libraries(datafill_eval PRIVATE datafill)
 add_executable(datafill_fill tools/fill.cpp)
 target_link_libraries(datafill_fill PRIVATE datafill)
+add_executable(datafill_view tools/view.cpp)
+target_link_libraries(datafill_view PRIVATE datafill)
 add_executable(datafill_data tools/data.cpp)
 target_link_libraries(datafill_data PRIVATE datafill)
 
@@ -73,7 +89,8 @@ if(DATAFILL_BUILD_TESTS)
     tests/evaluator_test.cpp
     tests/filler_test.cpp
     tests/masker_test.cpp
-    tests/synthetic_test.cpp)
+    tests/synthetic_test.cpp
+    tests/viewer_test.cpp)
   target_link_libraries(datafill_tests PRIVATE datafill GTest::gtest_main)
   if(DATAFILL_BUILD_MODEL)
     target_sources(datafill_tests PRIVATE tests/model_test.cpp)

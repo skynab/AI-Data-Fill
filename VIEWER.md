@@ -1,6 +1,6 @@
 # Plan: fill viewer
 
-Status: planned, not started.
+Status: V1 is done; V2 is next. Checked only on synthetic recordings.
 
 A 3D viewer for checking filled recordings by eye. It should answer two questions quickly: **what was filled**, and **which fills look wrong**. The second matters most on real captures, where there is no true position to score against.
 
@@ -24,6 +24,8 @@ A native window would suit live or very long captures better. It is not needed f
 
 All markers in one 3D scene on a dark background, with a floor grid.
 
+Orange flags, true positions and trails arrive in V2.
+
 | Marker | Look |
 |---|---|
 | Measured | White |
@@ -42,7 +44,7 @@ The single view is the default because the colour change is easier to spot than 
 
 - Play, pause, step one frame, and slow down to a tenth of real time.
 - Orbit, pan, zoom, and follow the body.
-- **Gap timeline:** one row per marker, green where filled, orange where flagged. Click to jump there.
+- **Gap timeline:** one row per marker with gaps, green where filled, grey where still missing, orange where flagged. Click to jump there.
 - **Next and previous gap** keys. Each jump starts shortly before the gap and loops over it.
 - **Trail:** the selected marker's path before, through and after the gap, in the same colours. Jumps and corners show up here better than in motion.
 - Optional lines between markers of the same segment, if the file has segments.
@@ -63,13 +65,15 @@ Flags mean "look here", not "wrong". Limits are set relative to how each marker 
 
 ## Phases
 
-### V1: See the fills
+### V1: See the fills (done)
 
 - `datafill_view`, both views, colours, playback, gap timeline, and next/previous gap.
 - Refuses files that differ in markers, frame rate or length. Reports any measured point that changed.
 - `--start` and `--frames` to export part of a long recording.
 
 **Done when:** a synthetic recording filled by `datafill_fill` opens in the browser, the coloured markers match the gaps in the raw file exactly, and it plays smoothly at full speed.
+
+**Checked:** the page's states, positions and timeline match the CSV files exactly for a 1000-frame, 45-marker recording. On screen, 3,361 markers standing clear of others had the right colour, and none on the raw side was green. Playback kept up with 120 fps. Tried in one browser only (Chromium).
 
 ### V2: Find the bad ones
 

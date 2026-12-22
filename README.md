@@ -65,6 +65,14 @@ A dataset is a folder of CSV recordings, with one subfolder per subject. The for
 - `datafill_fill` uses the `combined` method if no model is given.
 - A model remembers its markers and frame rate, and refuses recordings that differ.
 
+## Look at a fill in 3D
+
+```bash
+./build/datafill_view --raw gappy.csv --filled filled.csv --out check.html
+```
+
+This writes one web page that works in any browser and uses nothing from the network. Measured markers are white and filled ones green. Press `N` for the next gap, `S` to see raw and filled side by side, and space to play; the buttons' tooltips give the other keys. Drag to turn, shift-drag to move, and scroll to zoom. For a long recording, `--start` and `--frames` choose a part. The page contains the motion data, so share it as carefully as the recording.
+
 ## Add a method
 
 Derive from `Filler` in `include/datafill/filler.hpp` and implement `predict()`. The base class keeps measured points unchanged and hides missing values from the method. To use a new file format, convert it to the CSV format with `writeCsv()`.

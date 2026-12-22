@@ -1,0 +1,619 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fill viewer</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --back: #14171c; --panel: #1d2128; --edge: #343a45; --text: #e8eaed; --quiet: #a2a9b4;
+    --filled: #3ddc74; --missing: #6b7280; --error: #ff8a80;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; height: 100vh; display: flex; flex-direction: column; background: var(--back); color: var(--text);
+         font: 14px/1.4 system-ui, sans-serif; overflow: hidden; }
+  header { display: flex; flex-wrap: wrap; gap: 4px 20px; align-items: baseline; padding: 10px 14px; background: var(--panel);
+           border-bottom: 1px solid var(--edge); }
+  h1 { font-size: 15px; margin: 0; overflow-wrap: anywhere; }
+  .key::before { content: ""; display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px;
+                 background: var(--dot); }
+  .quiet { color: var(--quiet); }
+  #problem { background: #4a1714; color: #ffdad6; padding: 8px 14px; }
+  #stage { position: relative; flex: 1; min-height: 120px; }
+  #scene { position: absolute; inset: 0; width: 100%; height: 100%; cursor: grab; touch-action: none; }
+  #scene.dragging { cursor: grabbing; }
+  .corner { position: absolute; top: 10px; padding: 2px 8px; border-radius: 4px; background: #000a; pointer-events: none; }
+  #leftName { left: 12px; }
+  #rightName { left: calc(50% + 12px); }
+  #divider { position: absolute; left: 50%; top: 0; bottom: 0; width: 1px; background: var(--edge); pointer-events: none; }
+  .tag { position: absolute; left: 0; top: 0; padding: 1px 6px; border-radius: 4px; background: #000c; pointer-events: none;
+         white-space: nowrap; font-size: 12px; }
+  #controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 8px 14px; background: var(--panel);
+              border-top: 1px solid var(--edge); }
+  button, select { font: inherit; color: inherit; background: #2a303a; border: 1px solid var(--edge); border-radius: 5px;
+                   padding: 4px 10px; min-height: 30px; }
+  button:hover:enabled, select:hover { background: #363d49; }
+  button:disabled { opacity: .45; }
+  button[aria-pressed="true"] { border-color: var(--filled); }
+  button:focus-visible, select:focus-visible, input:focus-visible, #timeline:focus-visible { outline: 2px solid #8ab4f8; outline-offset: 1px; }
+  #play { min-width: 68px; }
+  #time { font-variant-numeric: tabular-nums; min-width: 190px; }
+  #scrub { flex-basis: 100%; margin: 0; accent-color: #c8ced8; }
+  #gapText { padding: 0 14px 8px; background: var(--panel); min-height: 28px; }
+  #tracks { max-height: 26vh; overflow-y: auto; background: var(--panel); border-top: 1px solid var(--edge); }
+  #timeline { display: block; width: 100%; cursor: pointer; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<header>
+  <h1 id="title"></h1>
+  <span class="key" style="--dot:#fff">Measured</span>
+  <span class="key" style="--dot:var(--filled)">Filled <span id="filledCount" class="quiet"></span></span>
+  <span class="key" style="--dot:var(--missing)">Still missing <span id="missingCount" class="quiet"></span></span>
+</header>
+<div id="problem" role="alert" hidden></div>
+<div id="stage">
+  <canvas id="scene" aria-label="3D view of the markers"></canvas>
+  <div id="divider" hidden></div>
+  <div id="leftName" class="corner" hidden>Raw</div>
+  <div id="rightName" class="corner" hidden>Filled</div>
+  <div id="tagLeft" class="tag" hidden></div>
+  <div id="tagRight" class="tag" hidden></div>
+</div>
+<div id="controls">
+  <button id="play" title="Space">Play</button>
+  <button id="back" title="Left arrow (Shift: 10 frames)" aria-label="Back one frame">&#9664;</button>
+  <button id="forward" title="Right arrow (Shift: 10 frames)" aria-label="Forward one frame">&#9654;</button>
+  <select id="speed" aria-label="Playback speed" title="[ and ]">
+    <option value="0.1">0.1&times;</option><option value="0.25">0.25&times;</option><option value="0.5">0.5&times;</option>
+    <option value="1" selected>1&times;</option><option value="2">2&times;</option>
+  </select>
+  <button id="previousGap" title="P">Previous gap</button>
+  <button id="nextGap" title="N">Next gap</button>
+  <button id="loop" title="Esc" hidden>Stop looping</button>
+  <button id="split" title="S" aria-pressed="false">Split view</button>
+  <button id="follow" title="F" aria-pressed="true">Follow body</button>
+  <button id="lines" title="L" aria-pressed="false">Segment lines</button>
+  <button id="reset" title="R">Reset camera</button>
+  <span id="time"></span>
+  <input id="scrub" type="range" min="0" value="0" step="1" aria-label="Frame">
+</div>
+<div id="gapText" class="quiet" aria-live="polite"></div>
+<div id="tracks"><canvas id="timeline" aria-label="Gaps by marker. Use Next gap and Previous gap to step through them."></canvas></div>
+
+<script type="application/json" id="data">/*DATA*/</script>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const data = JSON.parse($("data").textContent);
+const MEASURED = 1, FILLED = 2;
+
+function bytes(text) {
+  const raw = atob(text), out = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; ++i) out[i] = raw.charCodeAt(i);
+  return out;
+}
+const states = bytes(data.states), points = new Float32Array(bytes(data.points).buffer);
+const frames = data.frames, markers = data.names.length;
+const runs = data.runs.map(([marker, begin, end, state]) => ({marker, begin, end, state}));
+const fills = runs.filter(r => r.state === FILLED);  // The gaps worth stepping through.
+
+// ---- State -----------------------------------------------------------------------------
+let frame = 0, clock = 0, playing = false, speed = 1, split = false, follow = true, lines = false;
+let selected = -1, gap = -1, loop = null, dirty = true;
+const camera = {};
+
+// ---- Where the body is -----------------------------------------------------------------
+const centres = new Float32Array(frames * 3);
+let floor = Infinity;
+const low = [Infinity, Infinity], high = [-Infinity, -Infinity];
+{
+  const exact = new Float64Array(frames * 3);
+  const last = [0, 0, 0];
+  for (let t = 0; t < frames; ++t) {
+    let count = 0;
+    const sum = [0, 0, 0];
+    for (let m = 0; m < markers; ++m) {
+      if (!states[t * markers + m]) continue;
+      const i = (t * markers + m) * 3;
+      for (let a = 0; a < 3; ++a) sum[a] += points[i + a];
+      floor = Math.min(floor, points[i + 1]);
+      low[0] = Math.min(low[0], points[i]); high[0] = Math.max(high[0], points[i]);
+      low[1] = Math.min(low[1], points[i + 2]); high[1] = Math.max(high[1], points[i + 2]);
+      ++count;
+    }
+    for (let a = 0; a < 3; ++a) {
+      if (count) last[a] = sum[a] / count;
+      exact[t * 3 + a] = last[a];
+    }
+  }
+  if (!isFinite(floor)) { floor = 0; low.fill(-1000); high.fill(1000); }
+  // Average over a quarter second either side, so the camera glides.
+  const reach = Math.max(1, Math.round(data.frameRate / 4));
+  for (let a = 0; a < 3; ++a) {
+    let sum = 0, from = 0, to = 0;
+    for (let t = 0; t < frames; ++t) {
+      while (to < Math.min(frames, t + reach + 1)) sum += exact[to++ * 3 + a];
+      while (from < t - reach) sum -= exact[from++ * 3 + a];
+      centres[t * 3 + a] = sum / (to - from);
+    }
+  }
+}
+const middle = [(low[0] + high[0]) / 2, floor + 900, (low[1] + high[1]) / 2];
+
+function resetCamera() {
+  Object.assign(camera, {yaw: 0.6, pitch: 0.25, distance: 3000, pan: [0, 0, 0]});
+  dirty = true;
+}
+resetCamera();
+
+// ---- Drawing ---------------------------------------------------------------------------
+const scene = $("scene");
+const gl = scene.getContext("webgl", {antialias: true});
+const FIELD = Math.tan(22.5 * Math.PI / 180);
+
+function showProblem(text) {
+  $("problem").textContent = text;
+  $("problem").hidden = false;
+}
+const problems = [];
+if (data.changed > 0) {
+  problems.push(`Measured points changed or removed by the fill: ${data.changed.toLocaleString()}. A correct fill never does this.`);
+}
+if (!gl) problems.push("This browser cannot draw 3D graphics (WebGL is unavailable), so only the gap timeline works.");
+if (problems.length) showProblem(problems.join(" "));
+
+let program, places, buffers;
+function setUpDrawing() {
+  const compile = (type, source) => {
+    const shader = gl.createShader(type);
+    gl.shaderSource(shader, source);
+    gl.compileShader(shader);
+    if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(shader));
+    return shader;
+  };
+  program = gl.createProgram();
+  gl.attachShader(program, compile(gl.VERTEX_SHADER, `
+    attribute vec3 position; attribute vec4 color; attribute float radius;
+    uniform mat4 view; uniform float pixels; uniform float smallest;
+    varying vec4 tint;
+    void main() {
+      gl_Position = view * vec4(position, 1.0);
+      gl_PointSize = max(smallest * radius / 14.0, 2.0 * radius * pixels / gl_Position.w);
+      tint = color;
+    }`));
+  gl.attachShader(program, compile(gl.FRAGMENT_SHADER, `
+    precision mediump float;
+    varying vec4 tint; uniform float round;
+    void main() {
+      float shade = 1.0;
+      if (round > 0.5) {
+        vec2 p = gl_PointCoord * 2.0 - 1.0;
+        float d = dot(p, p);
+        if (d > 1.0) discard;
+        shade = 0.72 + 0.28 * sqrt(1.0 - d);
+      }
+      gl_FragColor = vec4(tint.rgb * shade * tint.a, tint.a);
+    }`));
+  gl.linkProgram(program);
+  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program));
+  gl.useProgram(program);
+  places = {};
+  for (const name of ["view", "pixels", "smallest", "round"]) places[name] = gl.getUniformLocation(program, name);
+  for (const name of ["position", "color", "radius"]) {
+    places[name] = gl.getAttribLocation(program, name);
+    gl.enableVertexAttribArray(places[name]);
+  }
+  buffers = {grid: gl.createBuffer(), moving: gl.createBuffer()};
+  gl.enable(gl.DEPTH_TEST);
+  gl.enable(gl.BLEND);
+  gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+  gl.clearColor(0.078, 0.09, 0.11, 1);
+  gl.bindBuffer(gl.ARRAY_BUFFER, buffers.grid);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(grid), gl.STATIC_DRAW);
+}
+
+// Everything drawn is a list of vertices: x, y, z, red, green, blue, alpha, radius.
+const VERTEX = 8;
+const grid = [];
+{
+  const step = 500;
+  const from = i => Math.floor((low[i] - 1000) / step), to = i => Math.ceil((high[i] + 1000) / step);
+  const vertex = (x, z) => grid.push(x * step, floor, z * step, 0.27, 0.3, 0.36, 1, 1);
+  for (let x = from(0); x <= to(0); ++x) { vertex(x, from(1)); vertex(x, to(1)); }
+  for (let z = from(1); z <= to(1); ++z) { vertex(from(0), z); vertex(to(0), z); }
+}
+
+// Joins the markers of each segment to one another in turn.
+const links = [];
+{
+  const bySegment = new Map();
+  data.segments.forEach((segment, m) => {
+    if (segment < 0) return;
+    if (!bySegment.has(segment)) bySegment.set(segment, []);
+    bySegment.get(segment).push(m);
+  });
+  for (const members of bySegment.values()) {
+    for (let i = 0; i + 1 < members.length; ++i) links.push([members[i], members[i + 1]]);
+    if (members.length > 2) links.push([members[members.length - 1], members[0]]);
+  }
+}
+
+function target() {
+  const base = follow ? centres.subarray(frame * 3, frame * 3 + 3) : middle;
+  return [0, 1, 2].map(a => base[a] + camera.pan[a]);
+}
+function axes() {
+  const {yaw, pitch} = camera;
+  const back = [Math.cos(pitch) * Math.sin(yaw), Math.sin(pitch), Math.cos(pitch) * Math.cos(yaw)];
+  const right = [Math.cos(yaw), 0, -Math.sin(yaw)];
+  const up = [back[1] * right[2] - back[2] * right[1], back[2] * right[0] - back[0] * right[2], back[0] * right[1] - back[1] * right[0]];
+  return {back, right, up};
+}
+/** World to clip space, in column order. */
+function viewMatrix(aspect) {
+  const {back, right, up} = axes(), centre = target(), near = 20, far = 60000;
+  const eye = centre.map((c, a) => c + back[a] * camera.distance);
+  const dot = v => -(v[0] * eye[0] + v[1] * eye[1] + v[2] * eye[2]);
+  const x = 1 / (FIELD * aspect), y = 1 / FIELD, k = (far + near) / (near - far), w = 2 * far * near / (near - far);
+  const m = [];
+  for (let a = 0; a < 3; ++a) m.push(right[a] * x, up[a] * y, back[a] * k, -back[a]);
+  m.push(dot(right) * x, dot(up) * y, dot(back) * k + w, -dot(back));
+  return m;
+}
+
+/** The vertices for the current frame: lines first, then markers. */
+function movingVertices(raw) {
+  const line = [], dots = [];
+  const visible = m => { const s = states[frame * markers + m]; return s === MEASURED || (s === FILLED && !raw); };
+  const at = m => (frame * markers + m) * 3;
+  if (lines) {
+    for (const [a, b] of links) {
+      if (!visible(a) || !visible(b)) continue;
+      for (const m of [a, b]) line.push(points[at(m)], points[at(m) + 1], points[at(m) + 2], 0.45, 0.5, 0.58, 1, 1);
+    }
+  }
+  for (let m = 0; m < markers; ++m) {
+    if (!visible(m)) continue;
+    const filled = states[frame * markers + m] === FILLED, i = at(m);
+    dots.push(points[i], points[i + 1], points[i + 2], ...(filled ? [0.24, 0.863, 0.455, 1] : [1, 1, 1, 1]), filled ? 21 : 14);
+  }
+  return {line, dots};
+}
+
+function point(buffer) {
+  gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+  gl.vertexAttribPointer(places.position, 3, gl.FLOAT, false, VERTEX * 4, 0);
+  gl.vertexAttribPointer(places.color, 4, gl.FLOAT, false, VERTEX * 4, 12);
+  gl.vertexAttribPointer(places.radius, 1, gl.FLOAT, false, VERTEX * 4, 28);
+}
+
+/** The panes on screen, in CSS pixels. */
+function panes() {
+  const width = scene.clientWidth, height = scene.clientHeight;
+  if (!split) return [{left: 0, width, height, raw: false}];
+  const half = width / 2;
+  return [{left: 0, width: half, height, raw: true}, {left: half, width: half, height, raw: false}];
+}
+
+function draw() {
+  if (gl && !gl.isContextLost()) {
+    const scale = window.devicePixelRatio || 1;
+    const width = Math.max(1, Math.round(scene.clientWidth * scale)), height = Math.max(1, Math.round(scene.clientHeight * scale));
+    if (scene.width !== width || scene.height !== height) { scene.width = width; scene.height = height; }
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    for (const pane of panes()) {
+      gl.viewport(Math.round(pane.left * scale), 0, Math.round(pane.width * scale), height);
+      gl.uniformMatrix4fv(places.view, false, viewMatrix(pane.width / pane.height));
+      gl.uniform1f(places.pixels, height / (2 * FIELD));
+      gl.uniform1f(places.smallest, 4 * scale);
+      gl.uniform1f(places.round, 0);
+      point(buffers.grid);
+      gl.drawArrays(gl.LINES, 0, grid.length / VERTEX);
+      const {line, dots} = movingVertices(pane.raw);
+      point(buffers.moving);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(line.concat(dots)), gl.DYNAMIC_DRAW);
+      gl.drawArrays(gl.LINES, 0, line.length / VERTEX);
+      gl.uniform1f(places.round, 1);
+      gl.drawArrays(gl.POINTS, line.length / VERTEX, dots.length / VERTEX);
+    }
+  }
+  drawTags();
+  drawTimeline();
+  const shown = data.firstFrame + frame;
+  $("time").textContent = `Frame ${shown} of ${data.firstFrame + frames - 1} · ${(shown / data.frameRate).toFixed(2)} s`;
+  $("scrub").value = frame;
+}
+
+/** Where a marker appears in a pane, in CSS pixels, or null if it is not drawn there. */
+function project(m, pane) {
+  const state = states[frame * markers + m];
+  if (!state || (pane.raw && state === FILLED)) return null;
+  const v = viewMatrix(pane.width / pane.height), i = (frame * markers + m) * 3;
+  const p = [points[i], points[i + 1], points[i + 2], 1];
+  const row = r => v[r] * p[0] + v[4 + r] * p[1] + v[8 + r] * p[2] + v[12 + r];
+  const w = row(3);
+  if (w <= 0) return null;
+  const x = row(0) / w, y = row(1) / w;
+  if (Math.abs(x) > 1 || Math.abs(y) > 1) return null;
+  return {x: pane.left + (x + 1) / 2 * pane.width, y: (1 - y) / 2 * pane.height, depth: w};
+}
+function drawTags() {
+  const all = panes(), tags = [$("tagLeft"), $("tagRight")];
+  tags.forEach((tag, i) => {
+    const at = selected >= 0 && all[i] ? project(selected, all[i]) : null;
+    tag.hidden = !at;
+    if (at) { tag.textContent = data.names[selected]; tag.style.transform = `translate(${at.x + 12}px, ${at.y - 10}px)`; }
+  });
+}
+
+// ---- Timeline --------------------------------------------------------------------------
+const timeline = $("timeline"), paint = timeline.getContext("2d");
+const rows = [...new Set(runs.map(r => r.marker))].sort((a, b) => a - b), rowOf = new Map(rows.map((m, i) => [m, i]));
+const LABEL = 120, ROW = 14;
+let picture = null;
+/** The gaps do not move, so they are drawn once per size and selection. */
+function timelinePicture(width, height, scale) {
+  const key = [width, height, scale, selected].join();
+  if (picture && picture.key === key) return picture.canvas;
+  const canvas = document.createElement("canvas");
+  canvas.width = width * scale; canvas.height = height * scale;
+  const c = canvas.getContext("2d"), span = width - LABEL;
+  c.scale(scale, scale);
+  c.font = "11px system-ui, sans-serif";
+  c.textBaseline = "middle";
+  rows.forEach((m, i) => {
+    c.fillStyle = m === selected ? "#39414e" : i % 2 ? "#21262e" : "#1d2128";
+    c.fillRect(0, i * ROW, width, ROW);
+    c.fillStyle = m === selected ? "#ffffff" : "#a2a9b4";
+    c.save();
+    c.beginPath(); c.rect(0, i * ROW, LABEL - 6, ROW); c.clip();
+    c.fillText(data.names[m], 14, i * ROW + ROW / 2 + 0.5);
+    c.restore();
+  });
+  for (const r of runs) {
+    c.fillStyle = r.state === FILLED ? "#3ddc74" : "#6b7280";
+    c.fillRect(LABEL + r.begin / frames * span, rowOf.get(r.marker) * ROW + 2, Math.max(1, (r.end - r.begin) / frames * span), ROW - 4);
+  }
+  picture = {key, canvas};
+  return canvas;
+}
+function drawTimeline() {
+  const scale = window.devicePixelRatio || 1, width = $("tracks").clientWidth, height = rows.length * ROW;
+  if (!height || width <= LABEL) return;
+  if (timeline.width !== Math.round(width * scale) || timeline.height !== Math.round(height * scale)) {
+    timeline.width = Math.round(width * scale); timeline.height = Math.round(height * scale);
+    timeline.style.height = height + "px";
+  }
+  const span = width - LABEL, x = t => LABEL + t / frames * span;
+  paint.setTransform(scale, 0, 0, scale, 0, 0);
+  paint.drawImage(timelinePicture(width, height, scale), 0, 0, width, height);
+  if (loop) { paint.fillStyle = "#ffffff1c"; paint.fillRect(x(loop.begin), 0, x(loop.end) - x(loop.begin), height); }
+  paint.fillStyle = "#ffffff";
+  paint.fillRect(x(frame + 0.5) - 0.75, 0, 1.5, height);
+}
+
+// ---- Moving through time ---------------------------------------------------------------
+function show(t) {
+  frame = Math.max(0, Math.min(frames - 1, t));
+  dirty = true;
+}
+/** Go to a frame because the user asked to, leaving the loop if it is outside. */
+function seek(t) {
+  if (loop && (t < loop.begin || t >= loop.end)) setLoop(null);
+  show(t);
+  clock = frame;
+}
+function setLoop(range) {
+  loop = range;
+  $("loop").hidden = !range;
+  if (!range) gap = -1;
+  describe();
+  dirty = true;
+}
+function setPlaying(on) {
+  if (on && !loop && frame === frames - 1) show(0);
+  playing = on;
+  clock = frame;
+  $("play").textContent = on ? "Pause" : "Play";
+}
+function goToGap(index) {
+  if (!fills.length) return;
+  gap = (index + fills.length) % fills.length;
+  const r = fills[gap], lead = Math.max(5, Math.round(data.frameRate / 2));
+  selected = r.marker;
+  setLoop({begin: Math.max(0, r.begin - lead), end: Math.min(frames, r.end + lead)});
+  show(loop.begin);
+  setPlaying(true);
+  $("tracks").scrollTop = rowOf.get(r.marker) * ROW - $("tracks").clientHeight / 2;
+}
+function nextGap() {
+  if (gap >= 0) return goToGap(gap + 1);
+  const next = fills.findIndex(r => r.begin >= frame);
+  goToGap(next < 0 ? 0 : next);
+}
+function previousGap() {
+  if (gap >= 0) return goToGap(gap - 1);
+  let last = fills.length - 1;
+  while (last > 0 && fills[last].begin >= frame) --last;
+  goToGap(last);
+}
+function describe() {
+  const text = $("gapText");
+  if (gap >= 0) {
+    const r = fills[gap], n = r.end - r.begin;
+    text.textContent = `Gap ${gap + 1} of ${fills.length}: ${data.names[r.marker]}, ` +
+      `frames ${data.firstFrame + r.begin} to ${data.firstFrame + r.end - 1} (${n} ${n === 1 ? "frame" : "frames"})`;
+  } else if (!fills.length) {
+    text.textContent = runs.length ? "No gaps were filled." : "This recording had no gaps.";
+  } else {
+    text.textContent = `${fills.length.toLocaleString()} filled gaps in ${new Set(fills.map(r => r.marker)).size} of ${markers} markers.` +
+      (selected >= 0 ? ` Selected: ${data.names[selected]}.` : " Click a marker to see its name.");
+  }
+}
+
+let before = 0;
+function tick(now) {
+  const passed = Math.min(0.25, (now - before) / 1000);  // Do not leap after the tab was hidden.
+  before = now;
+  if (playing) {
+    clock += passed * data.frameRate * speed;
+    const begin = loop ? loop.begin : 0, end = loop ? loop.end : frames;
+    if (clock >= end) {
+      if (loop) clock = begin + (clock - begin) % (end - begin);
+      else { clock = end - 1; show(end - 1); setPlaying(false); }
+    }
+    if (Math.floor(clock) !== frame) show(Math.floor(clock));
+  }
+  if (dirty) { dirty = false; draw(); }
+  requestAnimationFrame(tick);
+}
+
+// ---- Controls --------------------------------------------------------------------------
+function toggleSplit() {
+  split = !split;
+  $("split").setAttribute("aria-pressed", split);
+  for (const id of ["divider", "leftName", "rightName"]) $(id).hidden = !split;
+  dirty = true;
+}
+function toggleFollow() {
+  // Keep looking at the same place when switching.
+  const seen = target();
+  follow = !follow;
+  camera.pan = [0, 0, 0];
+  if (!follow) camera.pan = seen.map((s, a) => s - middle[a]);
+  $("follow").setAttribute("aria-pressed", follow);
+  dirty = true;
+}
+function toggleLines() {
+  if (!links.length) return;
+  lines = !lines;
+  $("lines").setAttribute("aria-pressed", lines);
+  dirty = true;
+}
+function changeSpeed(by) {
+  const select = $("speed");
+  select.selectedIndex = Math.max(0, Math.min(select.options.length - 1, select.selectedIndex + by));
+  speed = Number(select.value);
+}
+const step = by => { setPlaying(false); seek(frame + by); };
+const actions = {
+  play: () => setPlaying(!playing), back: () => step(-1), forward: () => step(1), previousGap, nextGap,
+  loop: () => setLoop(null), split: toggleSplit, follow: toggleFollow, lines: toggleLines, reset: resetCamera,
+};
+for (const [id, action] of Object.entries(actions)) $(id).addEventListener("click", action);
+$("speed").addEventListener("change", () => { speed = Number($("speed").value); });
+$("scrub").addEventListener("input", () => { setPlaying(false); seek(Number($("scrub").value)); });
+
+addEventListener("keydown", e => {
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  // Leave keys that already do something to the control in use.
+  const on = e.target.tagName;
+  if (on === "SELECT" || (on === "BUTTON" && (e.key === " " || e.key === "Enter"))) return;
+  const by = e.shiftKey ? 10 : 1;
+  const keys = {
+    " ": actions.play, ArrowLeft: () => step(-by), ArrowRight: () => step(by), n: nextGap, p: previousGap, s: toggleSplit,
+    f: toggleFollow, l: toggleLines, r: resetCamera, Escape: () => setLoop(null), "[": () => changeSpeed(-1), "]": () => changeSpeed(1),
+  };
+  const action = keys[e.key.length === 1 ? e.key.toLowerCase() : e.key];
+  if (action) { e.preventDefault(); action(); }
+});
+
+let drag = null;
+scene.addEventListener("contextmenu", e => e.preventDefault());
+scene.addEventListener("pointerdown", e => {
+  scene.setPointerCapture(e.pointerId);
+  drag = {x: e.clientX, y: e.clientY, moved: 0, pan: e.button === 2 || e.button === 1 || e.shiftKey};
+  scene.classList.add("dragging");
+});
+scene.addEventListener("pointermove", e => {
+  if (!drag) return;
+  const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+  drag.x = e.clientX; drag.y = e.clientY;
+  drag.moved += Math.abs(dx) + Math.abs(dy);
+  if (drag.pan) {
+    const {right, up} = axes(), size = 2 * FIELD * camera.distance / scene.clientHeight;
+    for (let a = 0; a < 3; ++a) camera.pan[a] += (up[a] * dy - right[a] * dx) * size;
+  } else {
+    camera.yaw -= dx * 0.008;
+    camera.pitch = Math.max(-1.5, Math.min(1.5, camera.pitch + dy * 0.008));
+  }
+  dirty = true;
+});
+const endDrag = e => {
+  if (drag && e.type === "pointerup" && drag.moved < 4 && !drag.pan) select(e);
+  drag = null;
+  scene.classList.remove("dragging");
+};
+scene.addEventListener("pointerup", endDrag);
+scene.addEventListener("pointercancel", endDrag);
+scene.addEventListener("wheel", e => {
+  e.preventDefault();
+  const amount = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
+  camera.distance = Math.max(200, Math.min(30000, camera.distance * Math.exp(Math.max(-200, Math.min(200, amount)) * 0.0015)));
+  dirty = true;
+}, {passive: false});
+
+/** Selects the marker nearest a click, or none. */
+function select(e) {
+  const box = scene.getBoundingClientRect(), x = e.clientX - box.left, y = e.clientY - box.top;
+  const pane = panes().find(p => x < p.left + p.width) || panes()[0];
+  let best = -1, nearest = 16;
+  for (let m = 0; m < markers; ++m) {
+    const at = project(m, pane);
+    const distance = at ? Math.hypot(at.x - x, at.y - y) : Infinity;
+    if (distance < nearest) { nearest = distance; best = m; }
+  }
+  selected = best;
+  describe();
+  dirty = true;
+}
+
+let scrubbing = false;
+function pickTime(e) {
+  const box = timeline.getBoundingClientRect(), x = e.clientX - box.left - LABEL;
+  seek(Math.floor(x / (box.width - LABEL) * frames));
+}
+timeline.addEventListener("pointerdown", e => {
+  const box = timeline.getBoundingClientRect(), row = Math.floor((e.clientY - box.top) / ROW);
+  if (rows[row] !== undefined) selected = rows[row];
+  setPlaying(false);
+  setLoop(null);
+  if (e.clientX - box.left < LABEL) return;
+  scrubbing = true;
+  timeline.setPointerCapture(e.pointerId);
+  pickTime(e);
+});
+timeline.addEventListener("pointermove", e => { if (scrubbing) pickTime(e); });
+for (const type of ["pointerup", "pointercancel"]) timeline.addEventListener(type, () => { scrubbing = false; });
+
+// ---- Start -----------------------------------------------------------------------------
+$("title").textContent = data.title || "Fill viewer";
+document.title = (data.title ? data.title + " – " : "") + "Fill viewer";
+$("filledCount").textContent = data.filled.toLocaleString() + " points";
+$("missingCount").textContent = data.stillMissing.toLocaleString() + " points";
+if (data.stillMissing) {
+  const lost = [...new Set(runs.filter(r => r.state !== FILLED).map(r => data.names[r.marker]))];
+  $("missingCount").textContent += " (" + lost.slice(0, 4).join(", ") + (lost.length > 4 ? ` and ${lost.length - 4} more` : "") + ")";
+  $("missingCount").title = lost.join(", ");
+}
+if (frames < data.totalFrames) {
+  $("title").textContent += ` (frames ${data.firstFrame} to ${data.firstFrame + frames - 1} of ${data.totalFrames})`;
+}
+$("scrub").max = frames - 1;
+$("lines").disabled = !links.length;
+$("previousGap").disabled = $("nextGap").disabled = !fills.length;
+$("tracks").hidden = !runs.length;
+if (gl) {
+  setUpDrawing();
+  scene.addEventListener("webglcontextlost", e => e.preventDefault());
+  scene.addEventListener("webglcontextrestored", () => { setUpDrawing(); dirty = true; });
+}
+new ResizeObserver(() => { dirty = true; }).observe($("stage"));
+describe();
+requestAnimationFrame(tick);
+</script>
+</body>
+</html>
