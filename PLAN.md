@@ -4,7 +4,7 @@ Status: phases 1 to 3 and the phase 5 model are done on synthetic data; phase 4 
 
 ## Problem
 
-Each sequence has `L` frames of `N` 3D points, with `N` fixed. Points sometimes go missing for runs of 1 to `M` frames, where `M` is much smaller than `L`. We want to fill the missing points and leave every measured point unchanged.
+Each sequence has `L` frames of `N` 3D points, with `N` fixed. Points sometimes go missing for runs of 1 to `M` frames, where `M` is much smaller than `L` but may be a few hundred. We want to fill the missing points and leave every measured point unchanged.
 
 We will have many clean sequences. Training examples come from hiding points in them:
 
@@ -112,6 +112,27 @@ The reader interface keeps the unknown dataset format out of the rest of the cod
 - **Training stays in C++.** LibTorch on the Mac's GPU takes 0.10-0.15 s per step, which is fast enough for models of this size.
 - **Inputs differ from the first plan.** Positions are relative to the body centre in each frame, not to one origin per window, so the network can run on a whole recording at once. Frame-to-frame movement is a separate input; without it, learning was very slow.
 
+### Phase 3b: Long gaps (next)
+
+The problem is optical motion capture gap filling, with gaps of a few to a few hundred frames. Everything above was built and tested for up to 60. Mean position error in mm with gaps up to 300 frames (`datafill_eval --max-gap 300 --frames 2000 --sequences 10`, seed 1 only; both models were trained on gaps up to 60):
+
+| Gap length | Cubic | Rigid | PCA | Combined | Convolution | Attention |
+|---|---|---|---|---|---|---|
+| 31-60 frames | 44.15 | 61.86 | 62.19 | 30.10 | 25.19 | 12.05 |
+| 61-120 frames | 119.79 | 101.75 | 110.38 | 90.68 | 85.19 | 53.73 |
+| 121+ frames | 290.48 | 138.81 | 162.05 | 198.63 | 196.51 | 170.46 |
+
+- **Combined is the wrong bar for long gaps.** It falls back to cubic when helpers are not visible for the whole gap, and cubic drifts badly. With one marker missing it is 50.9 mm off; plain rigid is 7.3.
+- **The models inherit that,** because they correct combined. Their 192-frame window is also shorter than the longest gaps, so a window can hold no measured point for a marker.
+
+Steps:
+
+1. Add distance-weighted PCA (see [Prior work](#prior-work)) as a baseline.
+2. Fix how combined chooses on long gaps, using rigid or weighted PCA where helpers come and go. This changes the models' starting fill, so both must be retrained and the old model files stop matching their results.
+3. Train attention on gaps up to 300 frames with a window longer than the gap. Check memory first: 192 frames already needs 2.5 GB at batch 16.
+
+**Done when:** the best model beats every baseline in every gap-length row up to 300 frames, on seeds 1 to 3.
+
 ### Phase 4: Real data
 
 - Convert the actual format to the project's CSV format, then inspect the data with `datafill_data` before training.
@@ -182,15 +203,27 @@ Report each of these by gap length and by number of markers missing at once:
 
 Use a fixed, seeded set of masks so methods are compared on the same gaps.
 
+## Prior work
+
+| Source | What it found | What it means here |
+|---|---|---|
+| [Kucherenko et al. 2018](https://arxiv.org/abs/1803.02665), neural networks on CMU data | Linear interpolation beat every other method, including theirs, on gaps of about 10 frames. The networks held up on gaps of seconds. They do not use frames after the gap | Always compare short gaps with interpolation. Long gaps are where a model earns its place. We use both sides of the gap |
+| [Holden 2018](https://theorangeduck.com/page/robust-solving-optical-motion-capture-data-denoising), markers to skeleton | Works on one frame at a time, in a frame fitted to torso markers, then smooths. Trained by hiding markers and by moving some up to tens of centimetres, which also covers mislabelled markers. Its author could not get networks that use time to match it | A different task: it outputs joints and needs skeleton data. Worth borrowing: a torso-aligned frame, and training with displaced markers if real data has mislabels |
+| [Gløersen and Federolf 2016](https://doi.org/10.1371/journal.pone.0152616), PCA on gait data | Weights markers by closeness to the missing one (Gaussian, 200 mm) and fills each marker separately. Median errors of 2-5 mm on real movement with gaps of 20-480 frames, against 12-116 mm for splines | On real movement PCA can be far better than our synthetic ranking suggests. Our version has no distance weights, so it is not a fair stand-in |
+| [Kucherenko et al. 2024](https://arxiv.org/abs/2410.14334), choosing metrics | Animators' ratings followed velocity error closely and position error only weakly. In their data, gaps averaged 1 second and a quarter of the markers | Do not rank methods on position error alone; the evaluator already reports velocity and segment length. Test gaps of about 120 frames with many markers missing |
+
+These results come from other datasets and protocols, so their numbers cannot be compared directly with ours.
+
 ## Open questions
 
 | Question | Affects |
 |---|---|
-| What are `N`, `M` and the frame rate? | Window length, attention cost |
+| What are `N`, `M` and the frame rate? `M` is probably a few hundred frames | Window length, attention cost |
 | What is the file format (C3D, CSV, other)? | Reader |
 | Is marker *i* the same body location in every sequence? | Identity embedding. If not, the model must not depend on marker order |
 | Offline or real-time? | Real-time cannot see past the gap, which changes the model and the baselines. This plan assumes offline |
-| Bodies, rigid objects or deforming surfaces? | Synthetic data, rigid-body baseline, losses. This plan assumes bodies |
+| Bodies, props or both? | Synthetic data, rigid-body baseline, losses. This plan assumes bodies |
+| Does the data contain mislabelled or swapped markers? | Whether the model must also distrust measured points, which this plan never changes |
 | Are raw captures with real gaps available? | Realistic masking |
 | What are the target platform and speed? | Deployment choices |
 
