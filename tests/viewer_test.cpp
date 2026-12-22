@@ -76,19 +76,34 @@ TEST(ViewerPage, HoldsTheChosenFrames) {
     Sequence raw = walk(10, 1), filled = raw;
     raw.setMissing(5, 0);
     filled.setPoint(0, 0, {9, 9, 9});  // Changed, but outside the part shown.
-    const std::string page = viewerPage(raw, filled, {"clip", 4, 3});
+    const std::string page = viewerPage(raw, filled, {"clip", 4, 3, nullptr});
     EXPECT_NE(page.find("\"frames\":3,\"firstFrame\":4,\"totalFrames\":10"), std::string::npos);
     EXPECT_NE(page.find("\"changed\":1"), std::string::npos);
-    EXPECT_NE(page.find("\"runs\":[[0,1,2,2]]"), std::string::npos);
+    EXPECT_NE(page.find("\"runs\":[[0,1,2,2,"), std::string::npos);
     EXPECT_NE(page.find("\"states\":\"AQIB\""), std::string::npos);  // measured, filled, measured
-    EXPECT_NE(viewerPage(raw, filled, {"clip", 8, 100}).find("\"frames\":2,"), std::string::npos);
-    EXPECT_THROW(viewerPage(raw, filled, {"clip", 10, 1}), std::invalid_argument);
+    EXPECT_NE(viewerPage(raw, filled, {"clip", 8, 100, nullptr}).find("\"frames\":2,"), std::string::npos);
+    EXPECT_THROW(viewerPage(raw, filled, {"clip", 10, 1, nullptr}), std::invalid_argument);
+}
+
+TEST(ViewerPage, ShowsErrorsWhenTheTruthIsKnown) {
+    const Sequence truth = walk(10, 1);
+    Sequence raw = truth, filled = truth;
+    for (std::size_t t = 4; t < 6; ++t) raw.setMissing(t, 0);
+    filled.setPoint(4, 0, {4, 3, 4.5f});  // 5 mm off; the next frame is exact.
+    const std::string page = viewerPage(raw, filled, {"clip", 0, 0, &truth});
+    EXPECT_NE(page.find(",2.5,5]]"), std::string::npos);
+    EXPECT_NE(page.find("\"truth\":\""), std::string::npos);
+    // The same gap, entered part-way through, keeps the result for the whole of it.
+    EXPECT_NE(viewerPage(raw, filled, {"clip", 5, 0, &truth}).find(",2.5,5]]"), std::string::npos);
+    EXPECT_EQ(viewerPage(raw, filled, {"clip", 0, 0, nullptr}).find("\"truth\":\""), std::string::npos);
+    const Sequence shorter = walk(9, 1);
+    EXPECT_THROW(viewerPage(raw, filled, {"clip", 0, 0, &shorter}), std::invalid_argument);
 }
 
 TEST(ViewerPage, NamesCannotBreakOutOfTheData) {
     Sequence raw = walk(2, 1);
     raw.markerNames = {"</script><b>\"\\"};
-    const std::string page = viewerPage(raw, raw, {"<!--", 0, 0});
+    const std::string page = viewerPage(raw, raw, {"<!--", 0, 0, nullptr});
     EXPECT_EQ(page.find("</script><b>"), std::string::npos);
     EXPECT_NE(page.find("\\u003c/script\\u003e\\u003cb\\u003e\\u0022\\u005c"), std::string::npos);
 }

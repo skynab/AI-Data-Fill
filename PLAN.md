@@ -132,6 +132,8 @@ Steps:
 2. Fix how combined chooses on long gaps, using rigid or weighted PCA where helpers come and go. This changes the models' starting fill, so both must be retrained and the old model files stop matching their results.
 3. Train attention on gaps up to 300 frames with a window longer than the gap. Check memory first: 192 frames already needs 2.5 GB at batch 16.
 
+**Known problem:** `rigid`, `pca`, `neighbour` and `blended` can jump in the middle of a gap when the set of visible helpers changes. The viewer showed this. In one 1000-frame recording `blended` moved a marker more than 50 mm in a single frame 43 times, by up to 595 mm; linear, cubic and combined never did. Mean error hides it. Fix it after the current training run, which starts from `blended`, and have `datafill_eval` report jumps as well.
+
 **Done when:** the best model beats every baseline in every gap-length row up to 300 frames, on seeds 1 to 3.
 
 ### Phase 4: Real data

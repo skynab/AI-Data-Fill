@@ -71,7 +71,7 @@ A dataset is a folder of CSV recordings, with one subfolder per subject. The for
 ./build/datafill_view --raw gappy.csv --filled filled.csv --out check.html
 ```
 
-This writes one web page that works in any browser and uses nothing from the network. Measured markers are white and filled ones green. Press `N` for the next gap, `S` to see raw and filled side by side, and space to play; the buttons' tooltips give the other keys. Drag to turn, shift-drag to move, and scroll to zoom. For a long recording, `--start` and `--frames` choose a part. The page contains the motion data, so share it as carefully as the recording.
+This writes one web page that works in any browser and uses nothing from the network. Measured markers are white, filled ones green, and fills that look wrong orange. The list of gaps starts with the most suspicious and says why. Press `N` for the next gap, `S` to see raw and filled side by side, and space to play; the buttons' tooltips give the other keys. Drag to turn, shift-drag to move, and scroll to zoom. If you have the true positions, add `--truth clean.csv` to see the errors. No flag does not mean a fill is right: [VIEWER.md](VIEWER.md) says how much the checks catch. For a long recording, `--start` and `--frames` choose a part. The page contains the motion data, so share it as carefully as the recording.
 
 ## Add a method
 

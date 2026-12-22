@@ -1,6 +1,6 @@
 # Plan: fill viewer
 
-Status: V1 is done; V2 is next. Checked only on synthetic recordings.
+Status: V1 and V2 are done. V3 is optional. Checked only on synthetic recordings.
 
 A 3D viewer for checking filled recordings by eye. It should answer two questions quickly: **what was filled**, and **which fills look wrong**. The second matters most on real captures, where there is no true position to score against.
 
@@ -23,8 +23,6 @@ A native window would suit live or very long captures better. It is not needed f
 ### One view (default)
 
 All markers in one 3D scene on a dark background, with a floor grid.
-
-Orange flags, true positions and trails arrive in V2.
 
 | Marker | Look |
 |---|---|
@@ -59,9 +57,21 @@ The viewer lists every gap, most suspicious first, so nobody has to watch a whol
 | Jump where a gap starts or ends | A fill that does not meet the measured track |
 | Speed or acceleration well above that marker's usual range | Spikes and jitter |
 | Distance to the markers that normally move with it | A marker drifting off the body |
-| Gap length and markers missing at once | Fills with little evidence behind them, even if they look smooth |
+| No nearby marker visible for most of the gap | Fills with little evidence behind them, even if they look smooth. Listed as "hard to check", not flagged |
 
 Flags mean "look here", not "wrong". Limits are set relative to how each marker moves when measured, and need tuning on real data.
+
+### How much they catch
+
+Share of filled gaps flagged, by the largest true error in the gap. Synthetic seed 7, not used to choose the limits; gaps up to 60 and up to 300 frames together:
+
+| Largest error | `blended` | `combined` |
+|---|---|---|
+| Under 5 mm (false alarms) | 1.3% | 0.2% |
+| Over 60 mm, a nearby marker visible for most of the gap | 99% | 79% |
+| Over 60 mm, no nearby marker for most of it | 68% | 10% |
+
+**No flag does not mean the fill is right.** A smooth fill with no nearby marker visible gives the checks nothing to go on, which is why those gaps are listed straight after the flagged ones.
 
 ## Phases
 
@@ -75,12 +85,14 @@ Flags mean "look here", not "wrong". Limits are set relative to how each marker 
 
 **Checked:** the page's states, positions and timeline match the CSV files exactly for a 1000-frame, 45-marker recording. On screen, 3,361 markers standing clear of others had the right colour, and none on the raw side was green. Playback kept up with 120 fps. Tried in one browser only (Chromium).
 
-### V2: Find the bad ones
+### V2: Find the bad ones (done)
 
 - The checks above, the ranked gap list, orange flags and trails.
 - `--truth clean.csv` for the red true positions and the error in millimetres.
 
 **Done when:** a set of deliberately damaged fills (a jump, a spike, a drift) is flagged and ranked above the good ones.
+
+**Checked:** in the tests, all three rank above every good fill. In a demo with the same faults added to a real `blended` fill, all three were flagged, and so was every fill more than 40 mm off.
 
 ### V3: Compare methods, if useful
 

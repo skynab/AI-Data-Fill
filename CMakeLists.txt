@@ -44,6 +44,7 @@ add_library(datafill
   src/csv.cpp
   src/dataset.cpp
   src/evaluator.cpp
+  src/fill_checks.cpp
   src/filler.cpp
   src/interpolation.cpp
   src/masker.cpp
@@ -87,6 +88,7 @@ if(DATAFILL_BUILD_TESTS)
     tests/csv_test.cpp
     tests/dataset_test.cpp
     tests/evaluator_test.cpp
+    tests/fill_checks_test.cpp
     tests/filler_test.cpp
     tests/masker_test.cpp
     tests/synthetic_test.cpp

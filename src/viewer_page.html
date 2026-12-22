@@ -8,7 +8,7 @@
   :root {
     color-scheme: dark;
     --back: #14171c; --panel: #1d2128; --edge: #343a45; --text: #e8eaed; --quiet: #a2a9b4;
-    --filled: #3ddc74; --missing: #6b7280; --error: #ff8a80;
+    --filled: #3ddc74; --flagged: #ff9f2e; --truth: #ff5c5c; --missing: #6b7280; --error: #ff8a80;
   }
   * { box-sizing: border-box; }
   body { margin: 0; height: 100vh; display: flex; flex-direction: column; background: var(--back); color: var(--text);
@@ -20,7 +20,23 @@
                  background: var(--dot); }
   .quiet { color: var(--quiet); }
   #problem { background: #4a1714; color: #ffdad6; padding: 8px 14px; }
-  #stage { position: relative; flex: 1; min-height: 120px; }
+  #main { flex: 1; display: flex; min-height: 0; }
+  #stage { position: relative; flex: 1; min-width: 0; min-height: 120px; }
+  #side { width: 330px; display: flex; flex-direction: column; background: var(--panel); border-left: 1px solid var(--edge); }
+  #side label { padding: 8px 12px; border-bottom: 1px solid var(--edge); }
+  #list { overflow-y: auto; margin: 0; padding: 0; list-style: none; flex: 1; }
+  #list button { display: block; width: 100%; text-align: left; border: 0; border-bottom: 1px solid var(--edge); border-radius: 0;
+                 background: none; padding: 6px 12px; }
+  #list button:hover { background: #262c35; }
+  #list button[aria-current="true"] { background: #39414e; }
+  #list .why { display: block; font-size: 12px; color: var(--quiet); }
+  #list .flag { color: var(--flagged); }
+  @media (max-width: 860px) {
+    body { height: auto; min-height: 100vh; overflow: auto; }
+    #main { flex-direction: column; }
+    #stage { flex: none; height: 46vh; }
+    #side { width: auto; max-height: 210px; border-left: 0; border-top: 1px solid var(--edge); }
+  }
   #scene { position: absolute; inset: 0; width: 100%; height: 100%; cursor: grab; touch-action: none; }
   #scene.dragging { cursor: grabbing; }
   .corner { position: absolute; top: 10px; padding: 2px 8px; border-radius: 4px; background: #000a; pointer-events: none; }
@@ -51,9 +67,12 @@
   <h1 id="title"></h1>
   <span class="key" style="--dot:#fff">Measured</span>
   <span class="key" style="--dot:var(--filled)">Filled <span id="filledCount" class="quiet"></span></span>
+  <span class="key" style="--dot:var(--flagged)">Filled, looks suspicious <span id="flaggedCount" class="quiet"></span></span>
+  <span class="key" id="truthKey" style="--dot:var(--truth)" hidden>True position <span id="errorText" class="quiet"></span></span>
   <span class="key" style="--dot:var(--missing)">Still missing <span id="missingCount" class="quiet"></span></span>
 </header>
 <div id="problem" role="alert" hidden></div>
+<div id="main">
 <div id="stage">
   <canvas id="scene" aria-label="3D view of the markers"></canvas>
   <div id="divider" hidden></div>
@@ -61,6 +80,15 @@
   <div id="rightName" class="corner" hidden>Filled</div>
   <div id="tagLeft" class="tag" hidden></div>
   <div id="tagRight" class="tag" hidden></div>
+</div>
+<aside id="side" aria-label="Filled gaps">
+  <label>Gaps: <select id="order">
+    <option value="suspicion">most suspicious first</option>
+    <option value="time">in time order</option>
+    <option value="error" id="byError" hidden disabled>largest error first</option>
+  </select></label>
+  <ol id="list"></ol>
+</aside>
 </div>
 <div id="controls">
   <button id="play" title="Space">Play</button>
@@ -76,6 +104,7 @@
   <button id="split" title="S" aria-pressed="false">Split view</button>
   <button id="follow" title="F" aria-pressed="true">Follow body</button>
   <button id="lines" title="L" aria-pressed="false">Segment lines</button>
+  <button id="trail" title="T" aria-pressed="true">Trail</button>
   <button id="reset" title="R">Reset camera</button>
   <span id="time"></span>
   <input id="scrub" type="range" min="0" value="0" step="1" aria-label="Frame">
@@ -97,13 +126,28 @@ function bytes(text) {
 }
 const states = bytes(data.states), points = new Float32Array(bytes(data.points).buffer);
 const frames = data.frames, markers = data.names.length;
-const runs = data.runs.map(([marker, begin, end, state]) => ({marker, begin, end, state}));
+const runs = data.runs.map(([marker, begin, end, state, severity, supported, findings, meanError, maxError]) =>
+  ({marker, begin, end, state, severity, supported, findings, meanError, maxError, flagged: state === FILLED && findings.length > 0}));
 const fills = runs.filter(r => r.state === FILLED);  // The gaps worth stepping through.
 
 // ---- State -----------------------------------------------------------------------------
 let frame = 0, clock = 0, playing = false, speed = 1, split = false, follow = true, lines = false;
-let selected = -1, gap = -1, loop = null, dirty = true;
+let trail = true, selected = -1, gap = -1, loop = null, dirty = true;
 const camera = {};
+
+// Which filled points belong to a suspicious gap, and where the true positions are.
+const suspicious = new Uint8Array(frames * markers);
+for (const r of runs) if (r.flagged) for (let t = r.begin; t < r.end; ++t) suspicious[t * markers + r.marker] = 1;
+const truth = data.truth === undefined ? null : new Float32Array(bytes(data.truth).buffer);
+const truthPlace = truth && new Int32Array(frames * markers);
+if (truth) for (let i = 0, next = 0; i < states.length; ++i) truthPlace[i] = states[i] === FILLED ? next++ : -1;
+/** The true position of a filled point, or null. */
+function trueAt(i) {
+  const k = truth ? truthPlace[i] * 3 : -1;
+  return k >= 0 && !isNaN(truth[k]) ? truth.subarray(k, k + 3) : null;
+}
+const WHITE = [1, 1, 1, 1], GREEN = [0.24, 0.863, 0.455, 1], ORANGE = [1, 0.624, 0.18, 1], RED = [1, 0.36, 0.36, 1];
+const colorOf = i => states[i] !== FILLED ? WHITE : suspicious[i] ? ORANGE : GREEN;
 
 // ---- Where the body is -----------------------------------------------------------------
 const centres = new Float32Array(frames * 3);
@@ -277,8 +321,31 @@ function movingVertices(raw) {
   }
   for (let m = 0; m < markers; ++m) {
     if (!visible(m)) continue;
-    const filled = states[frame * markers + m] === FILLED, i = at(m);
-    dots.push(points[i], points[i + 1], points[i + 2], ...(filled ? [0.24, 0.863, 0.455, 1] : [1, 1, 1, 1]), filled ? 21 : 14);
+    const n = frame * markers + m, i = at(m), here = points.subarray(i, i + 3);
+    dots.push(...here, ...colorOf(n), states[n] === FILLED ? 21 : 14);
+    const real = trueAt(n);
+    if (real) {
+      dots.push(...real, ...RED, 12);
+      line.push(...here, ...RED, 1, ...real, ...RED, 1);
+    }
+  }
+  if (trail && selected >= 0) {
+    // The marker's path around now, or over the whole of the gap being looked at.
+    const reach = Math.round(data.frameRate / 2);
+    const from = loop ? loop.begin : Math.max(0, frame - reach), to = loop ? loop.end : Math.min(frames, frame + reach + 1);
+    let last = null, lastReal = null;
+    for (let t = from; t < to; ++t) {
+      const n = t * markers + selected, state = states[n];
+      const here = state && !(raw && state === FILLED) ? points.subarray(n * 3, n * 3 + 3) : null;
+      // Colour the steps into and out of a gap as filled, so a jump there stands out.
+      const color = here && (last && last.filled ? last.color : colorOf(n));
+      if (here && last) line.push(...last.here, ...color, 1, ...here, ...color, 1);
+      if (here) dots.push(...here, ...colorOf(n), 5);
+      last = here && {here, filled: state === FILLED, color: colorOf(n)};
+      const real = raw ? null : trueAt(n) || (state === MEASURED && truth ? here : null);
+      if (real && lastReal && !(real === here && lastReal.measured)) line.push(...lastReal.real, ...RED, 1, ...real, ...RED, 1);
+      lastReal = real && {real, measured: real === here};
+    }
   }
   return {line, dots};
 }
@@ -345,7 +412,9 @@ function drawTags() {
   tags.forEach((tag, i) => {
     const at = selected >= 0 && all[i] ? project(selected, all[i]) : null;
     tag.hidden = !at;
-    if (at) { tag.textContent = data.names[selected]; tag.style.transform = `translate(${at.x + 12}px, ${at.y - 10}px)`; }
+    const n = frame * markers + selected, real = at && all[i].raw === false ? trueAt(n) : null;
+    const off = real ? ` · ${Math.hypot(...[0, 1, 2].map(a => points[n * 3 + a] - real[a])).toFixed(1)} mm off` : "";
+    if (at) { tag.textContent = data.names[selected] + off; tag.style.transform = `translate(${at.x + 12}px, ${at.y - 10}px)`; }
   });
 }
 
@@ -374,7 +443,7 @@ function timelinePicture(width, height, scale) {
     c.restore();
   });
   for (const r of runs) {
-    c.fillStyle = r.state === FILLED ? "#3ddc74" : "#6b7280";
+    c.fillStyle = r.state !== FILLED ? "#6b7280" : r.flagged ? "#ff9f2e" : "#3ddc74";
     c.fillRect(LABEL + r.begin / frames * span, rowOf.get(r.marker) * ROW + 2, Math.max(1, (r.end - r.begin) / frames * span), ROW - 4);
   }
   picture = {key, canvas};
@@ -409,7 +478,7 @@ function seek(t) {
 function setLoop(range) {
   loop = range;
   $("loop").hidden = !range;
-  if (!range) gap = -1;
+  if (!range) { gap = -1; markCurrent(); }
   describe();
   dirty = true;
 }
@@ -422,6 +491,7 @@ function setPlaying(on) {
 function goToGap(index) {
   if (!fills.length) return;
   gap = (index + fills.length) % fills.length;
+  showInList();
   const r = fills[gap], lead = Math.max(5, Math.round(data.frameRate / 2));
   selected = r.marker;
   setLoop({begin: Math.max(0, r.begin - lead), end: Math.min(frames, r.end + lead)});
@@ -431,13 +501,14 @@ function goToGap(index) {
 }
 function nextGap() {
   if (gap >= 0) return goToGap(gap + 1);
-  const next = fills.findIndex(r => r.begin >= frame);
+  // Carry on from here if stepping through time; otherwise start with the worst.
+  const next = $("order").value === "time" ? fills.findIndex(r => r.begin >= frame) : 0;
   goToGap(next < 0 ? 0 : next);
 }
 function previousGap() {
   if (gap >= 0) return goToGap(gap - 1);
   let last = fills.length - 1;
-  while (last > 0 && fills[last].begin >= frame) --last;
+  while ($("order").value === "time" && last > 0 && fills[last].begin >= frame) --last;
   goToGap(last);
 }
 function describe() {
@@ -452,6 +523,77 @@ function describe() {
     text.textContent = `${fills.length.toLocaleString()} filled gaps in ${new Set(fills.map(r => r.marker)).size} of ${markers} markers.` +
       (selected >= 0 ? ` Selected: ${data.names[selected]}.` : " Click a marker to see its name.");
   }
+}
+
+// ---- The list of gaps ------------------------------------------------------------------
+const PAGE = 200;
+let listed = 0;
+const mm = value => value >= 100 ? value.toFixed(0) : value.toFixed(1);
+/** What a check found, in words. */
+function explain([kind, value, usual, at]) {
+  return [
+    `Kink of ${mm(value)} mm where it joins, frame ${at} (usually under ${mm(usual)})`,
+    `Moves ${mm(value)} mm in one frame, frame ${at} (usually under ${mm(usual)})`,
+    `Sudden change of ${mm(value)} mm, frame ${at} (usually under ${mm(usual)})`,
+    `${mm(value)} mm off its usual distance to nearby markers, frame ${at} (usually within ${mm(usual)})`,
+  ][kind];
+}
+const unsupported = r => r.supported < 0.5;
+function sortGaps() {
+  const inTime = (a, b) => a.begin - b.begin || a.marker - b.marker;
+  const by = {
+    time: inTime,
+    // Suspicious ones first, then those that could not be checked well, longest first.
+    suspicion: (a, b) => b.flagged - a.flagged || (a.flagged ? b.severity - a.severity :
+      unsupported(b) - unsupported(a) || (unsupported(a) ? (b.end - b.begin) - (a.end - a.begin) : b.severity - a.severity)) || inTime(a, b),
+    error: (a, b) => (b.maxError ?? -1) - (a.maxError ?? -1) || inTime(a, b),
+  };
+  const current = fills[gap];
+  fills.sort(by[$("order").value]);
+  gap = current ? fills.indexOf(current) : -1;
+  $("list").replaceChildren();
+  listed = 0;
+  listMore();
+  if (gap >= 0) showInList();
+  describe();
+}
+function listMore() {
+  $("list").querySelector("[data-more]")?.remove();
+  for (const end = Math.min(fills.length, listed + PAGE); listed < end; ++listed) {
+    const r = fills[listed], n = r.end - r.begin, item = document.createElement("li"), button = document.createElement("button");
+    const add = (text, kind) => {
+      const span = document.createElement("span");
+      span.className = "why " + kind;
+      span.textContent = text;
+      button.append(span);
+    };
+    button.append(`${data.names[r.marker]} · ${n} ${n === 1 ? "frame" : "frames"} from ${data.firstFrame + r.begin}`);
+    for (const finding of r.findings) add(explain(finding), "flag");
+    if (unsupported(r)) add("Hard to check: no nearby marker visible for most of it", "");
+    if (r.maxError !== undefined) add(`True error ${mm(r.meanError)} mm on average, ${mm(r.maxError)} at most`, "");
+    button.addEventListener("click", () => goToGap(fills.indexOf(r)));
+    item.append(button);
+    $("list").append(item);
+  }
+  if (listed < fills.length) {
+    const item = document.createElement("li"), button = document.createElement("button");
+    item.dataset.more = "";
+    button.textContent = `Show more (${(fills.length - listed).toLocaleString()} left)`;
+    button.addEventListener("click", listMore);
+    item.append(button);
+    $("list").append(item);
+  }
+}
+function markCurrent() {
+  $("list").querySelector("[aria-current]")?.removeAttribute("aria-current");
+  if (gap >= 0) $("list").children[gap]?.firstChild.setAttribute("aria-current", "true");
+}
+function showInList() {
+  while (listed <= gap) listMore();
+  markCurrent();
+  const list = $("list"), item = list.children[gap].getBoundingClientRect(), box = list.getBoundingClientRect();
+  if (item.top < box.top) list.scrollTop += item.top - box.top;
+  if (item.bottom > box.bottom) list.scrollTop += item.bottom - box.bottom;
 }
 
 let before = 0;
@@ -493,6 +635,11 @@ function toggleLines() {
   $("lines").setAttribute("aria-pressed", lines);
   dirty = true;
 }
+function toggleTrail() {
+  trail = !trail;
+  $("trail").setAttribute("aria-pressed", trail);
+  dirty = true;
+}
 function changeSpeed(by) {
   const select = $("speed");
   select.selectedIndex = Math.max(0, Math.min(select.options.length - 1, select.selectedIndex + by));
@@ -501,9 +648,10 @@ function changeSpeed(by) {
 const step = by => { setPlaying(false); seek(frame + by); };
 const actions = {
   play: () => setPlaying(!playing), back: () => step(-1), forward: () => step(1), previousGap, nextGap,
-  loop: () => setLoop(null), split: toggleSplit, follow: toggleFollow, lines: toggleLines, reset: resetCamera,
+  loop: () => setLoop(null), split: toggleSplit, follow: toggleFollow, lines: toggleLines, trail: toggleTrail, reset: resetCamera,
 };
 for (const [id, action] of Object.entries(actions)) $(id).addEventListener("click", action);
+$("order").addEventListener("change", sortGaps);
 $("speed").addEventListener("change", () => { speed = Number($("speed").value); });
 $("scrub").addEventListener("input", () => { setPlaying(false); seek(Number($("scrub").value)); });
 
@@ -515,7 +663,7 @@ addEventListener("keydown", e => {
   const by = e.shiftKey ? 10 : 1;
   const keys = {
     " ": actions.play, ArrowLeft: () => step(-by), ArrowRight: () => step(by), n: nextGap, p: previousGap, s: toggleSplit,
-    f: toggleFollow, l: toggleLines, r: resetCamera, Escape: () => setLoop(null), "[": () => changeSpeed(-1), "]": () => changeSpeed(1),
+    f: toggleFollow, l: toggleLines, t: toggleTrail, r: resetCamera, Escape: () => setLoop(null), "[": () => changeSpeed(-1), "]": () => changeSpeed(1),
   };
   const action = keys[e.key.length === 1 ? e.key.toLowerCase() : e.key];
   if (action) { e.preventDefault(); action(); }
@@ -602,6 +750,20 @@ if (data.stillMissing) {
 if (frames < data.totalFrames) {
   $("title").textContent += ` (frames ${data.firstFrame} to ${data.firstFrame + frames - 1} of ${data.totalFrames})`;
 }
+const flaggedGaps = fills.filter(r => r.flagged).length;
+$("flaggedCount").textContent = `${flaggedGaps.toLocaleString()} of ${fills.length.toLocaleString()} gaps`;
+$("side").hidden = !fills.length;
+if (truth) {
+  let sum = 0, count = 0;
+  for (let i = 0; i < states.length; ++i) {
+    const real = trueAt(i);
+    if (!real) continue;
+    sum += Math.hypot(points[i * 3] - real[0], points[i * 3 + 1] - real[1], points[i * 3 + 2] - real[2]);
+    ++count;
+  }
+  $("truthKey").hidden = $("byError").hidden = $("byError").disabled = false;
+  $("errorText").textContent = count ? `${mm(sum / count)} mm off on average` : "none given for the filled points";
+}
 $("scrub").max = frames - 1;
 $("lines").disabled = !links.length;
 $("previousGap").disabled = $("nextGap").disabled = !fills.length;
@@ -612,7 +774,7 @@ if (gl) {
   scene.addEventListener("webglcontextrestored", () => { setUpDrawing(); dirty = true; });
 }
 new ResizeObserver(() => { dirty = true; }).observe($("stage"));
-describe();
+sortGaps();
 requestAnimationFrame(tick);
 </script>
 </body>
