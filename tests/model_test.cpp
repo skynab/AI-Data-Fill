@@ -4,6 +4,7 @@
 
 #include <cstdio>
 #include <filesystem>
+#include <fstream>
 
 #include "datafill/baselines.hpp"
 #include "datafill/evaluator.hpp"
@@ -97,6 +98,41 @@ TEST(GapModel, SaveAndLoadGiveTheSameFill) {
     const Sequence masked = hidePoints(cleanSequence(), {}, 1);
     EXPECT_EQ(ModelFiller(model, torch::kCPU).fill(masked).points(),
               ModelFiller(loaded, torch::kCPU).fill(masked).points());
+}
+
+TEST(GapModel, RemembersItsMarkersAndFrameRate) {
+    const Sequence clean = cleanSequence();
+    ModelConfig config = smallModel(false)->config();
+    config.markerNames = clean.markerNames;
+    config.frameRate = clean.frameRate();
+    const std::string path = (std::filesystem::temp_directory_path() / "datafill_names_test.pt").string();
+    saveModel(GapModel(config), path);
+    const GapModel loaded = loadModel(path);
+    std::remove(path.c_str());
+    EXPECT_EQ(loaded->config().markerNames, clean.markerNames);
+
+    const ModelFiller filler(loaded, torch::kCPU);
+    EXPECT_NO_THROW(filler.fill(clean));
+    Sequence swapped = clean;
+    std::swap(swapped.markerNames[0], swapped.markerNames[1]);
+    EXPECT_THROW(filler.fill(swapped), std::invalid_argument);
+    EXPECT_THROW(filler.fill(Sequence(10, 45, 100)), std::invalid_argument);
+}
+
+TEST(GapModel, ExplainsBadFiles) {
+    const std::string path = (std::filesystem::temp_directory_path() / "datafill_bad_model_test.pt").string();
+    const auto messageFor = [](const std::string& file) -> std::string {
+        try {
+            loadModel(file);
+        } catch (const std::runtime_error& error) {
+            return error.what();
+        }
+        return "loaded";
+    };
+    EXPECT_EQ(messageFor(path), "no such model file: " + path);
+    std::ofstream(path) << "not a model";
+    EXPECT_EQ(messageFor(path), path + " is not a model saved by datafill_train");
+    std::remove(path.c_str());
 }
 
 TEST(GapModel, LoadsFilesFromBeforeTheStartingFillWasSaved) {

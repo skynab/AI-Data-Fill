@@ -31,6 +31,10 @@ struct ModelConfig {
     std::int64_t width = 256;
     std::int64_t blocks = 8;
     Base base = Base::combined;
+    /// What the model was trained on. ModelFiller rejects recordings that differ, unless
+    /// either side leaves these unset (empty, or 0).
+    std::vector<std::string> markerNames;
+    float frameRate = 0;
 };
 
 /// Temporal convolutional network that predicts a correction to a baseline fill.
@@ -55,6 +59,7 @@ private:
 TORCH_MODULE(GapModel);
 
 void saveModel(const GapModel& model, const std::string& path);
+/// Throws std::runtime_error if the file is not a model.
 GapModel loadModel(const std::string& path);
 
 /// A GPU if there is one, otherwise the CPU.

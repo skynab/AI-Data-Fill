@@ -1,4 +1,4 @@
-// Scores the gap-filling methods on synthetic data.
+// Scores the gap-filling methods on synthetic data or a dataset.
 
 #include <cstdio>
 #include <memory>
@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "datafill/baselines.hpp"
+#include "datafill/dataset.hpp"
 #include "datafill/evaluator.hpp"
 #include "datafill/synthetic.hpp"
 #include "options.hpp"
@@ -21,6 +22,9 @@ constexpr const char* kUsage =
     "  --method NAME   show one method in detail: hold, linear, cubic, rigid, pca,\n"
     "                  combined or model (default: compare them all)\n"
     "  --model FILE    include a trained model (needs a build with DATAFILL_BUILD_MODEL)\n"
+    "  --data DIR      score on a dataset instead of synthetic motion\n"
+    "  --split NAME    part of the dataset to use: training, validation or test\n"
+    "                  (default validation; keep test for final results)\n"
     "  --sequences N   number of synthetic sequences (default 20)\n"
     "  --frames N      frames per sequence (default 1000)\n"
     "  --max-gap N     longest gap in frames (default 60)\n"
@@ -31,10 +35,13 @@ int run(int argc, char** argv) {
     using namespace datafill;
     SyntheticConfig synthetic;
     MaskConfig mask;
-    std::string method, modelPath;
+    std::string method, modelPath, data;
+    Split split = Split::validation;
     const bool proceed = parseOptions(argc, argv, kUsage, [&](const std::string& option, const char* value) {
         if (option == "--method") method = value;
         else if (option == "--model") modelPath = value;
+        else if (option == "--data") data = value;
+        else if (option == "--split") split = parseSplit(value);
         else if (option == "--sequences") synthetic.sequences = parseInteger<std::size_t>(option, value);
         else if (option == "--frames") synthetic.frames = parseInteger<std::size_t>(option, value);
         else if (option == "--max-gap") mask.maxGap = parseInteger<std::size_t>(option, value);
@@ -55,11 +62,13 @@ int run(int argc, char** argv) {
 #endif
     }
 
-    const SyntheticSource source(synthetic);
+    std::unique_ptr<SequenceSource> source;
+    if (data.empty()) source = std::make_unique<SyntheticSource>(synthetic);
+    else source = std::make_unique<MemorySource>(loadSplit(data, split));
     std::vector<Report> reports;
     for (const auto& filler : fillers) {
         if (!method.empty() && filler->name() != method) continue;
-        reports.push_back(evaluate(source, *filler, mask, synthetic.seed));
+        reports.push_back(evaluate(*source, *filler, mask, synthetic.seed));
     }
     if (reports.empty()) throw std::invalid_argument("unknown method " + method);
     std::fputs((method.empty() ? formatComparison(reports) : formatReport(reports.front())).c_str(), stdout);

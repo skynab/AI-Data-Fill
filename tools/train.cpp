@@ -1,4 +1,4 @@
-// Trains the gap-filling model on synthetic data and compares it with the baselines.
+// Trains the gap-filling model and compares it with the baselines.
 
 #include <algorithm>
 #include <chrono>
@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "datafill/baselines.hpp"
+#include "datafill/dataset.hpp"
 #include "datafill/evaluator.hpp"
 #include "datafill/model.hpp"
 #include "datafill/random.hpp"
@@ -23,6 +24,8 @@ namespace {
 constexpr const char* kUsage =
     "Usage: datafill_train --out FILE [options]\n"
     "  --out FILE        where to write the trained model\n"
+    "  --data DIR        train on DIR's training split and validate on its validation split\n"
+    "                    (default: synthetic data)\n"
     "  --steps N         training steps (default 6000)\n"
     "  --sequences N     synthetic training sequences (default 400)\n"
     "  --batch N         windows per step (default 32)\n"
@@ -39,20 +42,9 @@ constexpr const char* kUsage =
     "                    overfit (default held-out)\n"
     "  --report-every N  steps between validation reports (default 1000)\n";
 
-/// Serves sequences already in memory.
-class MemorySource : public datafill::SequenceSource {
-public:
-    explicit MemorySource(std::vector<datafill::Sequence> sequences) : sequences_(std::move(sequences)) {}
-    std::size_t size() const override { return sequences_.size(); }
-    datafill::Sequence load(std::size_t index) const override { return sequences_.at(index); }
-
-private:
-    std::vector<datafill::Sequence> sequences_;
-};
-
 int run(int argc, char** argv) {
     using namespace datafill;
-    std::string out, validation = "held-out";
+    std::string out, data, validation = "held-out";
     std::size_t steps = 6000, batchSize = 32, window = 192, reportEvery = 1000;
     double rate = 1e-3, velocityWeight = 5;
     std::uint64_t seed = 1000;
@@ -62,6 +54,7 @@ int run(int argc, char** argv) {
     MaskConfig mask;
     const bool proceed = parseOptions(argc, argv, kUsage, [&](const std::string& option, const char* value) {
         if (option == "--out") out = value;
+        else if (option == "--data") data = value;
         else if (option == "--steps") steps = parseInteger<std::size_t>(option, value);
         else if (option == "--sequences") synthetic.sequences = parseInteger<std::size_t>(option, value);
         else if (option == "--batch") batchSize = parseInteger<std::size_t>(option, value);
@@ -89,25 +82,39 @@ int run(int argc, char** argv) {
     if (validation != "held-out" && validation != "training") throw std::invalid_argument("bad value for --validation");
     if (steps == 0 || batchSize == 0 || reportEvery == 0) throw std::invalid_argument("counts must be at least 1");
 
-    // Independent seeds, so no validation body or motion is ever trained on.
-    synthetic.seed = deriveSeed(seed, 0);
-    std::vector<Sequence> training;
-    const SyntheticSource trainingSource(synthetic);
-    for (std::size_t i = 0; i < trainingSource.size(); ++i) training.push_back(trainingSource.load(i));
-    std::vector<Sequence> checks;
+    std::vector<Sequence> training, checks;
+    if (!data.empty()) {
+        training = loadSplit(data, Split::training);
+        const std::size_t loaded = training.size();
+        std::erase_if(training, [&](const Sequence& s) { return s.frames() < window; });
+        if (training.empty()) throw std::runtime_error("every training recording is shorter than the window");
+        if (training.size() < loaded) {
+            std::printf("skipping %zu training recordings shorter than the window\n", loaded - training.size());
+        }
+        if (validation == "held-out") checks = loadSplit(data, Split::validation);
+    } else {
+        // Independent seeds, so no validation body or motion is ever trained on.
+        synthetic.seed = deriveSeed(seed, 0);
+        const SyntheticSource source(synthetic);
+        for (std::size_t i = 0; i < source.size(); ++i) training.push_back(source.load(i));
+        if (validation == "held-out") {
+            SyntheticConfig other = synthetic;
+            other.seed = deriveSeed(seed, 1);
+            other.sequences = 8;
+            const SyntheticSource heldOut(other);
+            for (std::size_t i = 0; i < heldOut.size(); ++i) checks.push_back(heldOut.load(i));
+        }
+    }
+    if (training.empty()) throw std::invalid_argument("--sequences must be at least 1");
     if (validation == "training") {
         checks.assign(training.begin(), training.begin() + static_cast<std::ptrdiff_t>(std::min<std::size_t>(8, training.size())));
-    } else {
-        SyntheticConfig other = synthetic;
-        other.seed = deriveSeed(seed, 1);
-        other.sequences = 8;
-        const SyntheticSource source(other);
-        for (std::size_t i = 0; i < source.size(); ++i) checks.push_back(source.load(i));
     }
     const MemorySource checkSource(std::move(checks));
 
     torch::manual_seed(seed);
     config.markers = static_cast<std::int64_t>(training.front().markers());
+    config.markerNames = training.front().markerNames;
+    config.frameRate = training.front().frameRate();
     const torch::Device device = bestDevice();
     GapModel model(config);
     model->to(device);

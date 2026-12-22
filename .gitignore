@@ -72,3 +72,6 @@ third_party/
 
 # Trained models
 models/
+
+# Datasets
+/data/

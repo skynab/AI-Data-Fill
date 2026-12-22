@@ -114,10 +114,11 @@ The reader interface keeps the unknown dataset format out of the rest of the cod
 
 ### Phase 4: Real data
 
-- Write a reader for the actual format, then inspect the data before training.
+- Convert the actual format to the project's CSV format, then inspect the data with `datafill_data` before training.
 - Measure `N`, frame rate, noise and, if raw captures are available, real gap statistics. Tune the masker to match.
 - Check whether the "clean" data was itself gap-filled. If so, exclude those spans from training loss and evaluation where they can be identified.
-- Split by recording or subject, never by window.
+- Split by subject, never by window. `datafill_data` does this if each subject has its own folder.
+- Training picks a recording at random, then a window within it. If recording lengths vary widely, weight the choice by length.
 - Rerun all baselines, then train the phase 3 model.
 
 **Done when:** baselines and model are compared on held-out real recordings.
@@ -175,4 +176,4 @@ Use a fixed, seeded set of masks so methods are compared on the same gaps.
 
 ## While waiting for the dataset
 
-Phases 1 to 3 are complete. When requesting the data, ask for a small sample file early, the answers to the questions above, and whether any gaps were already filled.
+Phases 1 to 3 are complete, and so is the infrastructure for phase 4: a CSV recording format, dataset checks and summary, saved splits by subject, a tool that fills one file, and training and evaluation on files. It has been run only on synthetic recordings. When requesting the data, ask for a small sample file early, the answers to the questions above, and whether any gaps were already filled.

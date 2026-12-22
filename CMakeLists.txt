@@ -27,6 +27,8 @@ endif()
 find_package(Eigen3 REQUIRED NO_MODULE)
 
 add_library(datafill
+  src/csv.cpp
+  src/dataset.cpp
   src/evaluator.cpp
   src/filler.cpp
   src/interpolation.cpp
@@ -40,6 +42,10 @@ target_link_libraries(datafill PRIVATE Eigen3::Eigen)
 
 add_executable(datafill_eval tools/eval.cpp)
 target_link_libraries(datafill_eval PRIVATE datafill)
+add_executable(datafill_fill tools/fill.cpp)
+target_link_libraries(datafill_fill PRIVATE datafill)
+add_executable(datafill_data tools/data.cpp)
+target_link_libraries(datafill_data PRIVATE datafill)
 
 if(DATAFILL_BUILD_MODEL)
   list(APPEND CMAKE_PREFIX_PATH "${CMAKE_CURRENT_SOURCE_DIR}/third_party/libtorch")
@@ -49,6 +55,7 @@ if(DATAFILL_BUILD_MODEL)
   target_link_libraries(datafill_model PUBLIC datafill ${TORCH_LIBRARIES})
   target_compile_definitions(datafill_model PUBLIC DATAFILL_WITH_MODEL)
   target_link_libraries(datafill_eval PRIVATE datafill_model)
+  target_link_libraries(datafill_fill PRIVATE datafill_model)
 
   add_executable(datafill_train tools/train.cpp)
   target_link_libraries(datafill_train PRIVATE datafill_model)
@@ -60,6 +67,8 @@ if(DATAFILL_BUILD_TESTS)
   include(GoogleTest)
   add_executable(datafill_tests
     tests/baselines_test.cpp
+    tests/csv_test.cpp
+    tests/dataset_test.cpp
     tests/evaluator_test.cpp
     tests/filler_test.cpp
     tests/masker_test.cpp

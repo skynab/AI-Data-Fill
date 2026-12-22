@@ -47,6 +47,22 @@ cmake --build build
 
 Training uses a GPU if there is one. The model learns a correction to the `combined` fill; `--base linear` starts from linear interpolation instead. The defaults take about 15 minutes on an M1 Pro. `--help` lists the options.
 
+## Use recordings from disk
+
+A dataset is a folder of CSV recordings, with one subfolder per subject. The format is described in `include/datafill/csv.hpp`: millimetres, Y up, and empty cells for missing points. The `data/` folder is git-ignored.
+
+```bash
+./build/datafill_data --dir data
+./build/datafill_train --data data --out models/real.pt
+./build/datafill_eval --data data --model models/real.pt
+./build/datafill_fill --in gappy.csv --out filled.csv --model models/real.pt
+```
+
+- `datafill_data` checks every recording, prints a summary, and assigns each subject to training, validation or test in `data/splits.txt`. Subjects already assigned never move. Add `--synthetic 30` to fill a new folder with sample recordings.
+- `datafill_eval` scores the validation split. Keep `--split test` for final results.
+- `datafill_fill` uses the `combined` method if no model is given.
+- A model remembers its markers and frame rate, and refuses recordings that differ.
+
 ## Add a method
 
-Derive from `Filler` in `include/datafill/filler.hpp` and implement `predict()`. The base class keeps measured points unchanged and hides missing values from the method. To read a new file format, implement `SequenceSource` in `include/datafill/sequence.hpp`.
+Derive from `Filler` in `include/datafill/filler.hpp` and implement `predict()`. The base class keeps measured points unchanged and hides missing values from the method. To use a new file format, convert it to the CSV format with `writeCsv()`.

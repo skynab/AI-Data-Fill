@@ -2,7 +2,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <filesystem>
 #include <numbers>
+#include <sstream>
 #include <stdexcept>
 #include <utility>
 
@@ -167,13 +169,18 @@ void saveModel(const GapModel& model, const std::string& path) {
     torch::serialize::OutputArchive archive;
     const ModelConfig& c = model->config();
     archive.write("config", torch::tensor({c.markers, c.width, c.blocks, static_cast<std::int64_t>(c.base)}, torch::kInt64));
+    std::string names;
+    for (const std::string& name : c.markerNames) names += name + '\n';
+    archive.write("marker_names", c10::IValue(names));
+    archive.write("frame_rate", c10::IValue(static_cast<double>(c.frameRate)));
     torch::serialize::OutputArchive weights;
     model->save(weights);
     archive.write("weights", weights);
     archive.save_to(path);
 }
 
-GapModel loadModel(const std::string& path) {
+GapModel loadModel(const std::string& path) try {
+    if (!std::filesystem::is_regular_file(path)) throw std::runtime_error("no such model file: " + path);
     torch::serialize::InputArchive archive;
     archive.load_from(path, torch::kCPU);
     torch::Tensor values;
@@ -186,11 +193,20 @@ GapModel loadModel(const std::string& path) {
     const std::int64_t base = values.numel() > 3 ? values[3].item<std::int64_t>() : 0;
     if (base != 0 && base != 1) throw std::runtime_error("the model file uses an unknown starting fill");
     config.base = static_cast<Base>(base);
+    // Also missing from older files.
+    c10::IValue names, frameRate;
+    if (archive.try_read("marker_names", names)) {
+        std::istringstream lines(names.toStringRef());
+        for (std::string name; std::getline(lines, name);) config.markerNames.push_back(name);
+    }
+    if (archive.try_read("frame_rate", frameRate)) config.frameRate = static_cast<float>(frameRate.toDouble());
     GapModel model(config);
     torch::serialize::InputArchive weights;
     archive.read("weights", weights);
     model->load(weights);
     return model;
+} catch (const c10::Error&) {
+    throw std::runtime_error(path + " is not a model saved by datafill_train");
 }
 
 torch::Device bestDevice() {
@@ -208,6 +224,14 @@ void ModelFiller::predict(const Sequence& input, Sequence& output) const {
     if (static_cast<std::int64_t>(input.markers()) != model_->config().markers) {
         throw std::invalid_argument("the model was trained for " + std::to_string(model_->config().markers) +
                                     " markers, but the sequence has " + std::to_string(input.markers()));
+    }
+    const ModelConfig& config = model_->config();
+    if (!config.markerNames.empty() && !input.markerNames.empty() && config.markerNames != input.markerNames) {
+        throw std::invalid_argument("the recording's markers are not those the model was trained on, in the same order");
+    }
+    if (config.frameRate > 0 && config.frameRate != input.frameRate()) {
+        throw std::invalid_argument("the model was trained at " + std::to_string(config.frameRate) +
+                                    " frames per second, but the recording has " + std::to_string(input.frameRate()));
     }
     torch::NoGradGuard noGrad;
     const ModelInput in = makeModelInput(input, model_->config().base);
