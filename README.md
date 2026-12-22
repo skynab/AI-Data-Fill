@@ -45,7 +45,7 @@ cmake --build build
 ./build/datafill_eval --model models/first.pt
 ```
 
-Training uses a GPU if there is one. The model learns a correction to the `combined` fill; `--base linear` starts from linear interpolation instead. The defaults take about 15 minutes on an M1 Pro. `--help` lists the options.
+Training uses a GPU if there is one. The model learns a correction to the `combined` fill; `--base linear` starts from linear interpolation instead. The defaults take about 15 minutes on an M1 Pro. `--architecture attention` is far more accurate on synthetic data but takes about an hour and 2.5 GB of GPU memory. `--help` lists the options.
 
 ## Use recordings from disk
 

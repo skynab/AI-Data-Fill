@@ -1,6 +1,6 @@
 # Plan: filling missing 3D marker data
 
-Status: phases 1 to 3 are done on synthetic data; phase 4 needs the dataset. The dataset is expected in a few weeks (as of 2026-12-22).
+Status: phases 1 to 3 and the phase 5 model are done on synthetic data; phase 4 needs the dataset. The dataset is expected in a few weeks (as of 2026-12-22).
 
 ## Problem
 
@@ -119,22 +119,42 @@ The reader interface keeps the unknown dataset format out of the rest of the cod
 - Check whether the "clean" data was itself gap-filled. If so, exclude those spans from training loss and evaluation where they can be identified.
 - Split by subject, never by window. `datafill_data` does this if each subject has its own folder.
 - Training picks a recording at random, then a window within it. If recording lengths vary widely, weight the choice by length.
-- Rerun all baselines, then train the phase 3 model.
+- Rerun all baselines, then train the convolution and attention models.
 
 **Done when:** baselines and model are compared on held-out real recordings.
 
-### Phase 5: Full model
+### Phase 5: Full model (done on synthetic data)
 
-- One token per marker per frame.
+- One token per marker per 4 frames, with a correction for every frame. One token per frame needs about 12 GB to train on 16 windows of 192 frames.
 - Alternate **temporal attention** (each marker across time) with **spatial attention** (markers within a frame). This avoids the cost of full attention over `T × N` tokens.
 - Relative or rotary time encoding, plus a learned marker-identity embedding.
 - Missing markers use a learned mask token, with `valid` as an input feature. They are not masked out of the attention keys: that would stop missing markers sharing information, and gives NaN when every key in a row is masked.
 
 **Done when:** it beats the phase 3 model and the best baseline on the gap lengths that matter.
 
+**Result.** 0.8 million weights, trained with `--architecture attention` for 57 minutes on the same synthetic bodies as phase 3. It saw half as many windows (16 per step, not 32). Mean position error in mm on bodies it never saw:
+
+| Gap length | Combined | Convolution | Attention |
+|---|---|---|---|
+| 1 frame | 0.43 | 0.43 | 0.41 |
+| 2-5 frames | 0.75 | 0.75 | 0.61 |
+| 6-15 frames | 1.53 | 1.52 | 0.82 |
+| 16-30 frames | 6.56 | 6.00 | 1.94 |
+| 31-60 frames | 28.92 | 23.79 | 10.01 |
+| All gaps, seed 1 | 15.48 | 12.96 | 5.35 |
+| All gaps, seed 2 | 14.99 | 12.42 | 5.37 |
+| All gaps, seed 3 | 12.17 | 9.99 | 3.80 |
+
+- **Do not expect this margin on real data.** Synthetic motion is a sum of a few sine waves, and the model has learned that. With every marker missing for 45 frames it is only 4.3 mm off (cubic: 22.2), which nothing in the recording could justify for real movement.
+- **The fairer sign is gaps where other markers stay visible.** With 4 markers missing for 45 frames: 2.4 mm, against 5.1 for combined and 5.8 for convolution.
+- **There is no leak.** Those two checks used files with the hidden values deleted, scored outside the project's evaluator.
+- **Gaps at a recording's start or end remain the weak spot** (20-34 mm), though better than combined (32-50 mm).
+- **Validation error was still falling at the end,** so longer training may help. That is not worth tuning on synthetic data.
+- **It is slower:** about 0.17 ms per frame to fill, against 0.02 for combined.
+
 ### Phase 6: Deployment
 
-- Fill long sequences with overlapping windows, blending the predictions.
+- Fill long sequences with overlapping windows, blending the predictions. Done with the attention model.
 - Use interpolation for very short gaps if evaluation shows it is as good as the model.
 - Profile, then optimise what the profile shows.
 
@@ -176,4 +196,4 @@ Use a fixed, seeded set of masks so methods are compared on the same gaps.
 
 ## While waiting for the dataset
 
-Phases 1 to 3 are complete, and so is the infrastructure for phase 4: a CSV recording format, dataset checks and summary, saved splits by subject, a tool that fills one file, and training and evaluation on files. It has been run only on synthetic recordings. When requesting the data, ask for a small sample file early, the answers to the questions above, and whether any gaps were already filled.
+Phases 1 to 3 and the phase 5 model are complete, and so is the infrastructure for phase 4: a CSV recording format, dataset checks and summary, saved splits by subject, a tool that fills one file, and training and evaluation on files. It has been run only on synthetic recordings. When requesting the data, ask for a small sample file early, the answers to the questions above, and whether any gaps were already filled.
