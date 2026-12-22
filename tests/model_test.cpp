@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <fstream>
 
+#include "../src/attention.hpp"
 #include "datafill/baselines.hpp"
 #include "datafill/evaluator.hpp"
 #include "datafill/synthetic.hpp"
@@ -81,6 +82,101 @@ TEST(GapModel, KeepsMeasuredPointsAndSkipsMarkersNeverMeasured) {
             if (masked.valid(t, m)) ASSERT_EQ(filled.point(t, m).x, clean.point(t, m).x);
         }
     }
+}
+
+GapModel smallAttention(std::int64_t window) {
+    torch::manual_seed(1);
+    ModelConfig config;
+    config.markers = 45;
+    config.width = 32;
+    config.blocks = 2;
+    config.architecture = Architecture::attention;
+    config.window = window;
+    GapModel model(config);
+    torch::NoGradGuard noGrad;
+    for (auto& p : model->named_parameters()) {
+        if (p.key().rfind("attention.output.", 0) == 0) p.value().normal_(0, 0.1);
+    }
+    return model;
+}
+
+TEST(Attention, UntrainedModelIsItsStartingFill) {
+    ModelConfig config = smallAttention(100)->config();
+    const Sequence masked = hidePoints(cleanSequence(), {}, 1);
+    EXPECT_EQ(ModelFiller(GapModel(config), torch::kCPU).fill(masked).points(), CombinedFiller().fill(masked).points());
+}
+
+TEST(Attention, SurvivesWholeFramesAndMarkersMissing) {
+    Sequence masked = hidePoints(cleanSequence(), {}, 1);
+    for (std::size_t t = 0; t < masked.frames(); ++t) masked.setMissing(t, 7);
+    for (std::size_t m = 0; m < masked.markers(); ++m) {
+        for (std::size_t t = 50; t < 80; ++t) masked.setMissing(t, m);
+    }
+    const Sequence filled = ModelFiller(smallAttention(100), torch::kCPU).fill(masked);
+    for (std::size_t t = 0; t < masked.frames(); ++t) {
+        for (std::size_t m = 0; m < masked.markers(); ++m) ASSERT_EQ(filled.valid(t, m), m != 7);
+    }
+}
+
+TEST(Attention, OrderMattersAcrossTimeOnly) {
+    torch::manual_seed(1);
+    torch::NoGradGuard noGrad;
+    const torch::Tensor tokens = torch::randn({1, 10, 64}), order = torch::randperm(10);
+    for (const bool rotary : {false, true}) {
+        SelfAttention layer(64, 2, rotary);
+        const torch::Tensor shuffledAfter = layer->forward(tokens).index_select(1, order);
+        const torch::Tensor shuffledBefore = layer->forward(tokens.index_select(1, order));
+        EXPECT_EQ(torch::allclose(shuffledBefore, shuffledAfter, 1e-3, 1e-5), !rotary);
+    }
+}
+
+TEST(Attention, WindowsCoverEveryFrameAndAgreeWithOnePassWhenTheyCan) {
+    GapModel windowed = smallAttention(100), whole = smallAttention(0);
+    const ModelInput input = makeModelInput(hidePoints(cleanSequence(), {}, 1), Base::combined);
+    const auto crop = [&](std::int64_t start, std::int64_t frames) {
+        ModelInput part;
+        part.features = input.features.narrow(1, start, frames);
+        part.scale = input.scale.narrow(1, start, frames);
+        return part;
+    };
+    const torch::Tensor all = correctionFor(windowed, input, torch::kCPU);
+    // The first frame is seen by the first window only, and the last by the last only.
+    EXPECT_TRUE(torch::allclose(all.narrow(1, 0, 1), correctionFor(whole, crop(0, 100), torch::kCPU).narrow(1, 0, 1), 1e-4, 1e-3));
+    EXPECT_TRUE(torch::allclose(all.narrow(1, 299, 1), correctionFor(whole, crop(200, 100), torch::kCPU).narrow(1, 99, 1), 1e-4, 1e-3));
+    EXPECT_TRUE(torch::allclose(correctionFor(windowed, crop(0, 100), torch::kCPU), correctionFor(whole, crop(0, 100), torch::kCPU)));
+}
+
+TEST(Attention, AcceptsAnyLength) {
+    GapModel model = smallAttention(0);
+    const ModelInput input = makeModelInput(hidePoints(cleanSequence(), {}, 1), Base::combined);
+    for (const std::int64_t frames : {1, 3, 4, 97}) {
+        ModelInput part;
+        part.features = input.features.narrow(1, 0, frames);
+        part.scale = input.scale.narrow(1, 0, frames);
+        const torch::Tensor out = correctionFor(model, part, torch::kCPU);
+        EXPECT_EQ(out.size(1), frames);
+        EXPECT_TRUE(out.isfinite().all().item<bool>());
+    }
+}
+
+TEST(Attention, GpuAgreesWithCpu) {
+    if (bestDevice() == torch::kCPU) GTEST_SKIP() << "no GPU";
+    GapModel model = smallAttention(100);
+    const ModelInput input = makeModelInput(hidePoints(cleanSequence(), {}, 1), Base::combined);
+    const torch::Tensor cpu = correctionFor(model, input, torch::kCPU);
+    model->to(bestDevice());
+    EXPECT_TRUE(torch::allclose(correctionFor(model, input, bestDevice()), cpu, 1e-2, 1e-2));
+}
+
+TEST(Attention, SaveAndLoadKeepTheArchitecture) {
+    const GapModel model = smallAttention(100);
+    const std::string path = (std::filesystem::temp_directory_path() / "datafill_attention_test.pt").string();
+    saveModel(model, path);
+    const GapModel loaded = loadModel(path);
+    std::remove(path.c_str());
+    EXPECT_EQ(loaded->config().window, 100);
+    const Sequence masked = hidePoints(cleanSequence(), {}, 1);
+    EXPECT_EQ(ModelFiller(model, torch::kCPU).fill(masked).points(), ModelFiller(loaded, torch::kCPU).fill(masked).points());
 }
 
 TEST(GapModel, RejectsWrongMarkerCount) {
@@ -180,18 +276,28 @@ TEST(GapLoss, OfNoCorrectionIsTheErrorOfTheStartingFill) {
     EXPECT_NEAR(loss, (error.sum() / batch.hidden.sum()).item<double>(), 0.01);
 }
 
-TEST(Training, ReducesTheLoss) {
-    const std::vector<Sequence> sequences{cleanSequence()};
-    GapModel model = smallModel(false);
+/// Loss on one fixed batch after training on it, as a share of the loss before.
+double memorise(GapModel model, int steps) {
     torch::optim::AdamW optimizer(model->parameters(), torch::optim::AdamWOptions(3e-3));
-    const Batch batch = makeBatch(sequences, 4, 96, {}, Base::combined, 1);
-    const double before = gapLoss(model->forward(batch.features, batch.scale), batch, 1).item<double>();
-    for (int i = 0; i < 60; ++i) {
+    const Batch batch = makeBatch({cleanSequence()}, 4, 96, {}, Base::combined, 1);
+    const auto loss = [&] { return gapLoss(model->forward(batch.features, batch.scale), batch, 1); };
+    const double before = loss().item<double>();
+    for (int i = 0; i < steps; ++i) {
         optimizer.zero_grad();
-        gapLoss(model->forward(batch.features, batch.scale), batch, 1).backward();
+        loss().backward();
+        torch::nn::utils::clip_grad_norm_(model->parameters(), 1.0);
         optimizer.step();
     }
-    EXPECT_LT(gapLoss(model->forward(batch.features, batch.scale), batch, 1).item<double>(), before * 0.5);
+    return loss().item<double>() / before;
+}
+
+TEST(Training, ConvolutionLearns) { EXPECT_LT(memorise(smallModel(false), 60), 0.5); }
+
+TEST(Training, AttentionLearns) {
+    const ModelConfig config = smallAttention(0)->config();
+    torch::manual_seed(1);
+    const double left = memorise(GapModel(config), 200);
+    EXPECT_LT(left, 0.5) << left;
 }
 
 }  // namespace

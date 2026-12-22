@@ -28,10 +28,11 @@ constexpr const char* kUsage =
     "                    (default: synthetic data)\n"
     "  --steps N         training steps (default 6000)\n"
     "  --sequences N     synthetic training sequences (default 400)\n"
-    "  --batch N         windows per step (default 32)\n"
+    "  --batch N         windows per step (default 32, or 16 for attention)\n"
     "  --window N        frames per window (default 192)\n"
-    "  --width N         model channels (default 256)\n"
-    "  --blocks N        model layers (default 8)\n"
+    "  --architecture S  convolution or attention (default convolution)\n"
+    "  --width N         model channels (default 256, or 128 for attention)\n"
+    "  --blocks N        model layers (default 8, or 4 for attention)\n"
     "  --base NAME       fill the model corrects: linear or combined (default combined)\n"
     "  --rate F          peak learning rate (default 0.001)\n"
     "  --velocity F      weight of the velocity loss (default 5)\n"
@@ -45,12 +46,13 @@ constexpr const char* kUsage =
 int run(int argc, char** argv) {
     using namespace datafill;
     std::string out, data, validation = "held-out";
-    std::size_t steps = 6000, batchSize = 32, window = 192, reportEvery = 1000;
+    std::size_t steps = 6000, batchSize = 0, window = 192, reportEvery = 1000;
     double rate = 1e-3, velocityWeight = 5;
     std::uint64_t seed = 1000;
     SyntheticConfig synthetic;
     synthetic.sequences = 400;
     ModelConfig config;
+    config.width = config.blocks = 0;  // Not set: depends on the architecture.
     MaskConfig mask;
     const bool proceed = parseOptions(argc, argv, kUsage, [&](const std::string& option, const char* value) {
         if (option == "--out") out = value;
@@ -59,6 +61,12 @@ int run(int argc, char** argv) {
         else if (option == "--sequences") synthetic.sequences = parseInteger<std::size_t>(option, value);
         else if (option == "--batch") batchSize = parseInteger<std::size_t>(option, value);
         else if (option == "--window") window = parseInteger<std::size_t>(option, value);
+        else if (option == "--architecture") {
+            const std::string name = value;
+            if (name == "convolution") config.architecture = Architecture::convolution;
+            else if (name == "attention") config.architecture = Architecture::attention;
+            else throw std::invalid_argument("bad value for --architecture");
+        }
         else if (option == "--width") config.width = parseInteger<std::int64_t>(option, value);
         else if (option == "--blocks") config.blocks = parseInteger<std::int64_t>(option, value);
         else if (option == "--base") {
@@ -78,9 +86,14 @@ int run(int argc, char** argv) {
         return true;
     });
     if (!proceed) return 0;
+    const bool attention = config.architecture == Architecture::attention;
+    if (config.width == 0) config.width = attention ? 128 : 256;
+    if (config.blocks == 0) config.blocks = attention ? 4 : 8;
+    if (batchSize == 0) batchSize = attention ? 16 : 32;
+    if (attention) config.window = static_cast<std::int64_t>(window);
     if (out.empty()) throw std::invalid_argument("--out is required");
     if (validation != "held-out" && validation != "training") throw std::invalid_argument("bad value for --validation");
-    if (steps == 0 || batchSize == 0 || reportEvery == 0) throw std::invalid_argument("counts must be at least 1");
+    if (steps == 0 || window == 0 || reportEvery == 0) throw std::invalid_argument("counts must be at least 1");
 
     std::vector<Sequence> training, checks;
     if (!data.empty()) {

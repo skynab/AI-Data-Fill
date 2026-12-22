@@ -8,6 +8,7 @@
 #include <stdexcept>
 #include <utility>
 
+#include "attention.hpp"
 #include "datafill/baselines.hpp"
 #include "datafill/random.hpp"
 
@@ -131,6 +132,12 @@ GapModelImpl::GapModelImpl(ModelConfig config) : config_(config) {
     if (config.markers < 1 || config.width < 1 || config.blocks < 1) {
         throw std::invalid_argument("model needs at least one marker, channel and block");
     }
+    if (config.window < 0) throw std::invalid_argument("the model's window cannot be negative");
+    if (config.architecture == Architecture::attention) {
+        attention_ = register_module("attention",
+                                     std::make_shared<AttentionNetImpl>(config.markers, 11, config.width, config.blocks));
+        return;
+    }
     using torch::nn::Conv1d;
     using torch::nn::Conv1dOptions;
     input_ = register_module("input", Conv1d(Conv1dOptions(channelCount(config.markers), config.width, 1)));
@@ -154,6 +161,20 @@ GapModelImpl::GapModelImpl(ModelConfig config) : config_(config) {
 }
 
 torch::Tensor GapModelImpl::forward(const torch::Tensor& features, const torch::Tensor& scale) {
+    if (attention_) {
+        // Regroup the channels by marker, and give every marker the shared ones.
+        const std::int64_t batch = features.size(0), markers = config_.markers, frames = features.size(2);
+        const auto perAxis = [&](std::int64_t first) {
+            return features.narrow(1, first, markers * 3).reshape({batch, markers, 3, frames});
+        };
+        const auto perMarker = [&](std::int64_t first) { return features.narrow(1, first, markers).unsqueeze(2); };
+        const torch::Tensor valid = perMarker(markers * 3);
+        const torch::Tensor shared = features.narrow(1, markers * 8, 3).unsqueeze(1).expand({batch, markers, 3, frames});
+        const torch::Tensor tokens =
+            torch::cat({perAxis(0), valid, perMarker(markers * 4), perAxis(markers * 5), shared}, 2).transpose(2, 3);
+        const torch::Tensor out = attention_->forward(tokens, 1 - valid.squeeze(2));
+        return out.transpose(2, 3).reshape({batch, markers * 3, frames}) * scale.repeat_interleave(3, 1);
+    }
     torch::Tensor x = input_->forward(features);
     for (std::size_t i = 0; i < norms_->size(); ++i) {
         // Normalise each frame on its own, so results do not depend on sequence length.
@@ -168,7 +189,8 @@ torch::Tensor GapModelImpl::forward(const torch::Tensor& features, const torch::
 void saveModel(const GapModel& model, const std::string& path) {
     torch::serialize::OutputArchive archive;
     const ModelConfig& c = model->config();
-    archive.write("config", torch::tensor({c.markers, c.width, c.blocks, static_cast<std::int64_t>(c.base)}, torch::kInt64));
+    archive.write("config", torch::tensor({c.markers, c.width, c.blocks, static_cast<std::int64_t>(c.base),
+                                           static_cast<std::int64_t>(c.architecture), c.window}, torch::kInt64));
     std::string names;
     for (const std::string& name : c.markerNames) names += name + '\n';
     archive.write("marker_names", c10::IValue(names));
@@ -193,6 +215,12 @@ GapModel loadModel(const std::string& path) try {
     const std::int64_t base = values.numel() > 3 ? values[3].item<std::int64_t>() : 0;
     if (base != 0 && base != 1) throw std::runtime_error("the model file uses an unknown starting fill");
     config.base = static_cast<Base>(base);
+    if (values.numel() > 5) {
+        const std::int64_t architecture = values[4].item<std::int64_t>();
+        if (architecture != 0 && architecture != 1) throw std::runtime_error("the model file uses an unknown architecture");
+        config.architecture = static_cast<Architecture>(architecture);
+        config.window = values[5].item<std::int64_t>();
+    }
     // Also missing from older files.
     c10::IValue names, frameRate;
     if (archive.try_read("marker_names", names)) {
@@ -207,6 +235,42 @@ GapModel loadModel(const std::string& path) try {
     return model;
 } catch (const c10::Error&) {
     throw std::runtime_error(path + " is not a model saved by datafill_train");
+}
+
+torch::Tensor correctionFor(GapModel& model, const ModelInput& input, torch::Device device) {
+    torch::NoGradGuard noGrad;
+    const std::int64_t frames = input.features.size(1), window = model->config().window;
+    if (window == 0 || frames <= window) {
+        return model->forward(input.features.unsqueeze(0).to(device), input.scale.unsqueeze(0).to(device))
+            .squeeze(0)
+            .to(torch::kCPU);
+    }
+    // Windows overlap by half, and the last one is moved back to end on the last frame.
+    std::vector<std::int64_t> starts;
+    const std::int64_t stride = std::max<std::int64_t>(1, window / 2);
+    for (std::int64_t start = 0; start + window < frames; start += stride) starts.push_back(start);
+    starts.push_back(frames - window);
+    // Trust each window most in its middle, where it sees furthest both ways.
+    const torch::Tensor ramp = torch::arange(1, window + 1, torch::kFloat32);
+    const torch::Tensor weight = torch::minimum(ramp, ramp.flip(0));
+
+    torch::Tensor sum = torch::zeros({input.scale.size(0) * 3, frames}), total = torch::zeros({frames});
+    constexpr std::size_t kWindowsAtOnce = 8;  // Limits memory use on long recordings.
+    for (std::size_t first = 0; first < starts.size(); first += kWindowsAtOnce) {
+        const std::size_t last = std::min(starts.size(), first + kWindowsAtOnce);
+        std::vector<torch::Tensor> features, scale;
+        for (std::size_t i = first; i < last; ++i) {
+            features.push_back(input.features.narrow(1, starts[i], window));
+            scale.push_back(input.scale.narrow(1, starts[i], window));
+        }
+        const torch::Tensor out =
+            model->forward(torch::stack(features).to(device), torch::stack(scale).to(device)).to(torch::kCPU);
+        for (std::size_t i = first; i < last; ++i) {
+            sum.narrow(1, starts[i], window) += out[static_cast<std::int64_t>(i - first)] * weight;
+            total.narrow(0, starts[i], window) += weight;
+        }
+    }
+    return sum / total;
 }
 
 torch::Device bestDevice() {
@@ -233,13 +297,8 @@ void ModelFiller::predict(const Sequence& input, Sequence& output) const {
         throw std::invalid_argument("the model was trained at " + std::to_string(config.frameRate) +
                                     " frames per second, but the recording has " + std::to_string(input.frameRate()));
     }
-    torch::NoGradGuard noGrad;
-    const ModelInput in = makeModelInput(input, model_->config().base);
-    const torch::Tensor correction =
-        model_->forward(in.features.unsqueeze(0).to(device_), in.scale.unsqueeze(0).to(device_))
-            .squeeze(0)
-            .to(torch::kCPU);
-    const torch::Tensor filled = (in.base + correction).contiguous();
+    const ModelInput in = makeModelInput(input, config.base);
+    const torch::Tensor filled = (in.base + correctionFor(model_, in, device_)).contiguous();
     const float* p = filled.data_ptr<float>();
     const std::size_t frames = input.frames();
     for (std::size_t m = 0; m < input.markers(); ++m) {

@@ -5,6 +5,7 @@
 #include <torch/torch.h>
 
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -26,10 +27,21 @@ struct ModelInput {
 
 ModelInput makeModelInput(const Sequence& masked, Base base);
 
+/// Saved in model files: do not renumber.
+enum class Architecture : std::int64_t {
+    convolution = 0,  ///< Convolutions over time; markers are channels.
+    attention = 1,    ///< A token per marker per 4 frames; attends over time, then over markers.
+};
+
 struct ModelConfig {
     std::int64_t markers = 0;
     std::int64_t width = 256;
     std::int64_t blocks = 8;
+    Architecture architecture = Architecture::convolution;
+    /// Frames per window when filling. Longer recordings are filled in overlapping windows
+    /// of this length, which are blended. 0 fills the whole recording at once, which suits
+    /// convolution; the cost of attention grows with the square of the length.
+    std::int64_t window = 0;
     Base base = Base::combined;
     /// What the model was trained on. ModelFiller rejects recordings that differ, unless
     /// either side leaves these unset (empty, or 0).
@@ -37,10 +49,11 @@ struct ModelConfig {
     float frameRate = 0;
 };
 
-/// Temporal convolutional network that predicts a correction to a baseline fill.
-///
-/// Each marker has its own input and output channels, so marker order must be the same in
-/// every sequence. It is fully convolutional, so it accepts sequences of any length.
+class AttentionNetImpl;
+
+/// Network that predicts a correction to a baseline fill. It learns what each marker is
+/// from its position in the list, so marker order must be the same in every sequence.
+/// Either architecture accepts sequences of any length.
 class GapModelImpl : public torch::nn::Module {
 public:
     explicit GapModelImpl(ModelConfig config);
@@ -55,12 +68,17 @@ private:
     ModelConfig config_;
     torch::nn::Conv1d input_{nullptr}, output_{nullptr};
     torch::nn::ModuleList temporal_, norms_, widen_, narrow_;
+    std::shared_ptr<AttentionNetImpl> attention_;  // Null for convolution.
 };
 TORCH_MODULE(GapModel);
 
 void saveModel(const GapModel& model, const std::string& path);
 /// Throws std::runtime_error if the file is not a model.
 GapModel loadModel(const std::string& path);
+
+/// Runs the model over (channels, frames) features and (markers, frames) scale, in blended
+/// overlapping windows if the model has a window length. Returns the correction on the CPU.
+torch::Tensor correctionFor(GapModel& model, const ModelInput& input, torch::Device device);
 
 /// A GPU if there is one, otherwise the CPU.
 torch::Device bestDevice();
