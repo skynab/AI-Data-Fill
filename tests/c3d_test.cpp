@@ -155,11 +155,17 @@ TEST(C3d, CountsPointsMarkedAsFilled) {
     file.frames[0][1].residual = 0x0300;  // Seen by two cameras, residual 0.
     file.frames[1][0].residual = 0.5f;    // A fraction is not zero.
     EXPECT_EQ(read(file.build()).likelyFilled, 2u);
+    // A marker that is 0 throughout was computed, which says nothing about gaps.
+    file.frames[1][1].residual = 0;
+    const C3dRecording computed = read(file.build());
+    EXPECT_EQ(computed.likelyFilled, 1u);
+    EXPECT_EQ(computed.notes.size(), 1u);
     // If every residual is 0, the program simply did not record them.
     for (auto& frame : file.frames) {
         for (Point& p : frame) p.residual = 0;
     }
     EXPECT_EQ(read(file.build()).likelyFilled, 0u);
+    EXPECT_TRUE(read(file.build()).notes.empty());
 }
 
 TEST(C3d, ConvertsUnits) {
@@ -199,7 +205,9 @@ TEST(C3d, NeverGuessesWhichAxisIsUp) {
     EXPECT_NE(errorFrom(file.build()).find("which axis is up"), std::string::npos);
     expectPoint(read(file.build(), "z").sequence, 0, 0, {10, 30, -20});
     file.up = "+Y";  // The option wins over the file.
-    expectPoint(read(file.build(), "z").sequence, 0, 0, {10, 30, -20});
+    const C3dRecording overruled = read(file.build(), "z");
+    expectPoint(overruled.sequence, 0, 0, {10, 30, -20});
+    EXPECT_EQ(overruled.notes.size(), 1u);
     EXPECT_THROW(read(file.build(), "north"), std::invalid_argument);
 }
 
@@ -229,6 +237,16 @@ TEST(C3d, LeavesOutComputedResults) {
     EXPECT_EQ(r.sequence.markerNames, std::vector<std::string>{"A"});
     expectPoint(r.sequence, 1, 0, {11, 21, 31});
     EXPECT_EQ(r.notes.size(), 1u);
+}
+
+TEST(C3d, KeepsTheLastParameterIfItsLinkIsWrong) {
+    Builder file;
+    file.labels = {"A", "KneeAngle"};
+    file.extra = file.textList(1, "ANGLES", {"KneeAngle"});
+    file.extra.replace(8, 2, file.word(16129));  // As in SGI files published on c3d.org.
+    const C3dRecording r = read(file.build());
+    EXPECT_EQ(r.sequence.markerNames, std::vector<std::string>{"A"});
+    EXPECT_EQ(r.notes.size(), 2u);
 }
 
 TEST(C3d, ReadsMoreThan255Markers) {

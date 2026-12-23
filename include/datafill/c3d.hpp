@@ -20,9 +20,9 @@ struct C3dRecording {
     /// Converted to millimetres and Y up.
     Sequence sequence;
 
-    /// Points with a residual of exactly 0, in a file where others are above 0. By C3D
-    /// convention these were interpolated or computed, not measured, so the recording was
-    /// probably gap-filled already. They are kept. Not every program follows the convention.
+    /// Points with a residual of exactly 0, on markers that are above 0 elsewhere. By C3D
+    /// convention these were interpolated, not measured, so the recording was probably
+    /// gap-filled already. They are kept. Not every program follows the convention.
     std::size_t likelyFilled = 0;
 
     /// Anything assumed or changed that the user should know about.

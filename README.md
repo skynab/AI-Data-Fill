@@ -59,7 +59,7 @@ C3D recordings can be converted. Put each subject in a folder of its own:
 ./build/datafill_import --in captures --out data
 ```
 
-This converts to millimetres and Y up, and removes a subject prefix from marker names. If a file does not record which axis is up, it stops and asks for `--up`. It also says if a file marks points as interpolated, which means gaps were probably filled already.
+This converts to millimetres and Y up, and removes a subject prefix from marker names. Many files do not record which axis is up. Those are an error unless you give it, usually with `--up z`; check in the viewer that the body stands upright. `--up` applies to every file, even one that records something else. The tool also says if a file marks points as interpolated, which means gaps were probably filled already.
 
 ```bash
 ./build/datafill_data --dir data

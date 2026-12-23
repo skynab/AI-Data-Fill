@@ -20,8 +20,8 @@ constexpr const char* kUsage =
     "  --in PATH   a .c3d file, or a folder to search for them\n"
     "  --out DIR   where to write the .csv files; subfolders of --in are kept, so give each\n"
     "              subject its own\n"
-    "  --up AXIS   the files' upward axis: x, y, z, -x, -y or -z (default: what each file\n"
-    "              records; a file that records none is an error)\n";
+    "  --up AXIS   the upward axis of every file: x, y, z, -x, -y or -z (default: what each\n"
+    "              file records; many record none, which is an error)\n";
 
 bool isC3d(const std::filesystem::path& path) {
     const std::string extension = path.extension().string();
@@ -71,7 +71,7 @@ int run(int argc, char** argv) {
                         s.markers(), static_cast<double>(s.frameRate()),
                         100.0 * static_cast<double>(missing) / static_cast<double>(s.validity().size()));
             if (recording.likelyFilled > 0) {
-                std::printf("  note: %zu points are marked as interpolated or computed, so gaps were probably filled already\n",
+                std::printf("  note: %zu points are marked as interpolated, so gaps were probably filled already\n",
                             recording.likelyFilled);
             }
             for (const std::string& note : recording.notes) std::printf("  note: %s\n", note.c_str());

@@ -76,11 +76,11 @@ struct Parameter {
 
 class Parameters {
 public:
-    Parameters(const Bytes& bytes, std::size_t at) : bytes_(bytes) {
+    /// Reads the list that starts at `at` and lies before `end`.
+    Parameters(const Bytes& bytes, std::size_t at, std::size_t end) : bytes_(bytes) {
         std::map<int, std::string> groups;
         std::vector<std::pair<int, std::pair<std::string, Parameter>>> found;  // Groups can come after their parameters.
         for (at += 4;;) {
-            if (at >= bytes.size()) break;
             // A negative length marks a locked record.
             const auto nameLength = static_cast<std::size_t>(std::abs(static_cast<std::int8_t>(bytes.byte(at))));
             if (nameLength == 0) break;
@@ -104,6 +104,11 @@ public:
             if (next == 0) break;
             if (next < 2) throw std::runtime_error("the parameter section is damaged");
             at = link + next;
+            if (at >= end) {
+                // Seen in real files: a wrong link on the last record, which is itself fine.
+                cutShort_ = true;
+                break;
+            }
         }
         for (auto& [id, entry] : found) {
             if (const auto group = groups.find(id); group != groups.end()) {
@@ -111,6 +116,9 @@ public:
             }
         }
     }
+
+    /// Whether the list ended with a link to somewhere outside it, so some may be lost.
+    bool cutShort() const { return cutShort_; }
 
     /// Nothing if there is no such number. Whole numbers are read as unsigned, because
     /// files use them for counts above 32767.
@@ -155,6 +163,7 @@ public:
 private:
     const Bytes& bytes_;
     std::map<std::string, Parameter> all_;
+    bool cutShort_ = false;
 };
 
 /// Turns the point so that the file's upward axis becomes Y. Always a rotation, never a mirror image.
@@ -270,8 +279,6 @@ C3dRecording parse(Bytes bytes, const std::string& chosenUp) {
     const int processor = bytes.byte(parameterStart + 3);
     if (processor < 84 || processor > 86) throw std::runtime_error("unknown number format " + std::to_string(processor));
     bytes.processor = static_cast<Processor>(processor);
-    const Parameters parameters(bytes, parameterStart);
-
     const std::size_t points = bytes.word(2), analog = bytes.word(4);
     if (points == 0) throw std::runtime_error("the file has no markers");
     const float scale = bytes.real(12);
@@ -282,6 +289,7 @@ C3dRecording parse(Bytes bytes, const std::string& chosenUp) {
     const std::size_t dataBlock = bytes.word(16);
     if (dataBlock < 2 || (dataBlock - 1) * kBlock >= bytes.size()) throw std::runtime_error("the file has no marker data");
     const std::size_t data = (dataBlock - 1) * kBlock;
+    const Parameters parameters(bytes, parameterStart, data > parameterStart ? data : bytes.size());
     const std::size_t frames = countFrames(bytes, parameters, bytesPerFrame, bytes.size() - data);
 
     float rate = static_cast<float>(parameters.number("POINT:RATE").value_or(0));
@@ -289,8 +297,12 @@ C3dRecording parse(Bytes bytes, const std::string& chosenUp) {
     if (!std::isfinite(rate) || rate <= 0) throw std::runtime_error("the file has no usable frame rate");
 
     C3dRecording result;
-    const std::string up = chosenUp.empty() ? parseAxis(parameters.text("POINT:Y_SCREEN")) : chosenUp;
+    if (parameters.cutShort()) result.notes.push_back("the file's list of settings is damaged at the end, so some may be missing");
+    const std::string recordedUp = parseAxis(parameters.text("POINT:Y_SCREEN")), up = chosenUp.empty() ? recordedUp : chosenUp;
     if (up.empty()) throw std::runtime_error("the file does not record which axis is up; it has to be given");
+    if (!recordedUp.empty() && recordedUp != up) {
+        result.notes.push_back("the file says " + recordedUp + " is up, but " + up + " was used as asked");
+    }
     const float unit = millimetresPer(parameters.text("POINT:UNITS"), result.notes);
 
     // Results that some programs store among the markers.
@@ -316,7 +328,7 @@ C3dRecording parse(Bytes bytes, const std::string& chosenUp) {
     tidyNames(names, result.notes);
 
     Sequence sequence(frames, columns.size(), rate);
-    std::size_t zeroResidual = 0, measured = 0;
+    std::vector<std::size_t> zeroResidual(columns.size()), measured(columns.size());
     for (std::size_t t = 0; t < frames; ++t) {
         for (std::size_t m = 0; m < columns.size(); ++m) {
             const std::size_t at = data + t * bytesPerFrame + columns[m] * 4 * wordSize;
@@ -338,11 +350,19 @@ C3dRecording parse(Bytes bytes, const std::string& chosenUp) {
             p = p * unit;
             if (!isFinite(p)) continue;
             sequence.setPoint(t, m, turnUpright(p, up));
-            ++measured;
-            if (whollyZero && (status & 0xff) == 0) ++zeroResidual;
+            ++measured[m];
+            if (whollyZero && (status & 0xff) == 0) ++zeroResidual[m];
         }
     }
-    if (zeroResidual < measured) result.likelyFilled = zeroResidual;
+    std::size_t computedMarkers = 0;
+    for (std::size_t m = 0; m < columns.size(); ++m) {
+        if (zeroResidual[m] < measured[m]) result.likelyFilled += zeroResidual[m];
+        else if (measured[m] > 0) ++computedMarkers;
+    }
+    // If it is every marker, the program just did not record residuals.
+    if (computedMarkers > 0 && computedMarkers < columns.size()) {
+        result.notes.push_back(std::to_string(computedMarkers) + " markers have a residual of 0 throughout, so may be computed rather than measured");
+    }
     sequence.markerNames = std::move(names);
     result.sequence = std::move(sequence);
     return result;

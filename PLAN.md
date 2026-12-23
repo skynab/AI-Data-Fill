@@ -263,6 +263,22 @@ These results come from other datasets and protocols, so their numbers cannot be
 
 Phases 1 to 3 and the phase 5 model are complete, and so is the infrastructure for phase 4: a CSV recording format, dataset checks and summary, saved splits by subject, a tool that fills one file, and training and evaluation on files. It has been run only on synthetic recordings.
 
-C3D import is also done, but has been tested only on files we generated from the format's description. Check it on files from real capture software before relying on it. Next, rehearse phase 4 on public recordings of people.
+C3D import is also done. It reads 45 of 46 [sample files from c3d.org](https://www.c3d.org/sampledata.html) (sets 00, 01, 02, 03, 08, 26 and 29), from seven or more makers' systems; the other has no markers. Files holding the same recording in all six number formats give the same positions, to within the rounding of the whole-number formats. What those files say about real data:
+
+- **Most do not record which axis is up,** and they do not all agree, so it has to be given.
+- **Marker lists differ between recordings, even within one set.** Some have unnamed tracks or virtual markers. Expect to need a way to pick and order markers.
+- **Several mark some points as interpolated.** Check for this in the dataset.
+
+A first look at real motion: one OptiTrack recording from set 29 (79 seconds, 34 markers, 100 fps), mean position error in mm, evaluation seed 1. One recording settles nothing.
+
+| | Linear | Cubic | Rigid | PCA | Combined | Neighbour | Blended |
+|---|---|---|---|---|---|---|---|
+| Gaps up to 60 | 40.36 | 18.68 | 26.20 | 27.91 | 17.33 | 31.18 | 16.09 |
+| Gaps up to 300 | 143.06 | 175.71 | 98.39 | 103.73 | 163.20 | 94.96 | 84.76 |
+| Up to 60, touching an end | 7.59 | 7.59 | 6.14 | 4.79 | 6.14 | 70.73 | 53.79 |
+
+`blended` is best overall here too, but it and `neighbour` were far worse than the rest on gaps touching an end. Look into that first.
+
+Next, rehearse phase 4 on public recordings of many people with the same markers. The CMU database is the obvious choice, but its server was not responding on 2026-12-22.
 
 When requesting the data, ask for a small sample file early, the answers to the questions above, and whether any gaps were already filled.
