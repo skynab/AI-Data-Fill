@@ -83,10 +83,21 @@ TEST(Markers, AbsentMarkersAreAnErrorOrEmpty) {
     EXPECT_THROW(chooseMarkers(s, {{"B", {}}}, AbsentMarkers::empty), std::runtime_error);
 }
 
-TEST(Markers, FirstListedNameWins) {
+TEST(Markers, NameWithTheMostPointsWins) {
+    Sequence s = recording({"A", "old"});
+    s.setMissing(1, 0);
+    const ChosenMarkers chosen = chooseMarkers(s, {{"A", {"old"}}}, AbsentMarkers::error);
+    EXPECT_EQ(chosen.sequence.point(1, 0).x, 1);
+    EXPECT_EQ(chosen.notes.front(), "used old for A, though it has points under 2 names");
+    // An empty copy is not worth a note.
+    for (std::size_t t = 0; t < 3; ++t) s.setMissing(t, 0);
+    EXPECT_EQ(chooseMarkers(s, {{"A", {"old"}}}, AbsentMarkers::error).notes, std::vector<std::string>{});
+}
+
+TEST(Markers, FirstListedNameWinsATie) {
     const ChosenMarkers chosen = chooseMarkers(recording({"old", "A"}), {{"A", {"old"}}}, AbsentMarkers::error);
     EXPECT_EQ(chosen.sequence.point(0, 0).x, 1);
-    EXPECT_EQ(chosen.notes.front(), "used A for A, not old");
+    EXPECT_EQ(chosen.notes.front(), "used A for A, though it has points under 2 names");
 }
 
 TEST(Markers, DraftListsTheSharedMarkers) {

@@ -135,4 +135,24 @@ std::vector<Sequence> loadSplit(const std::filesystem::path& folder, Split split
     return sequences;
 }
 
+std::vector<GapPattern> loadGapPatterns(const std::filesystem::path& folder, const std::vector<std::string>& markerNames, float frameRate) {
+    std::vector<GapPattern> patterns;
+    bool any = false;
+    for (const RecordingFile& file : findRecordings(folder)) {
+        Sequence sequence = readCsv(file.path);
+        if (sequence.markerNames != markerNames) {
+            throw std::runtime_error(file.path.string() + " does not have the same markers in the same order as the recordings to hide points in");
+        }
+        if (sequence.frameRate() != frameRate) {
+            throw std::runtime_error(file.path.string() + " does not have the same frame rate as the recordings to hide points in");
+        }
+        hideAlreadyFilled(sequence);
+        patterns.push_back(gapPatternOf(sequence));
+        const auto& missing = patterns.back().missing;
+        any = any || std::find(missing.begin(), missing.end(), 1) != missing.end();
+    }
+    if (!any) throw std::runtime_error("no gaps to copy in " + folder.string());
+    return patterns;
+}
+
 }  // namespace datafill

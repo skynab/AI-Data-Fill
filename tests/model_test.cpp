@@ -271,6 +271,19 @@ TEST(GapLoss, MatchesHandCalculation) {
     EXPECT_NEAR(gapLoss(correction, batch, 3).item<float>(), 5 + 3 * 10.01 / 3, 1e-3);
 }
 
+TEST(Batch, LongSequencesGiveMoreWindows) {
+    // One window fits the short sequence and 201 the long one. Marker 0 tells them apart.
+    SyntheticConfig config;
+    config.frames = 296;
+    const Sequence longOne = SyntheticSource(config).load(0);
+    config.frames = 96;
+    Sequence shortOne = SyntheticSource(config).load(0);
+    for (std::size_t t = 0; t < 96; ++t) shortOne.setMissing(t, 0);
+    const Batch batch = makeBatch({shortOne, longOne}, 40, 96, {}, Base::linear, 1);
+    const auto fromLong = (batch.known.index({torch::indexing::Slice(), 0}).sum(1) > 0).sum().item<std::int64_t>();
+    EXPECT_GE(fromLong, 37);
+}
+
 TEST(GapLoss, OfNoCorrectionIsTheErrorOfTheStartingFill) {
     const Batch batch = makeBatch({cleanSequence()}, 2, 200, {}, Base::combined, 1);
     const double loss = gapLoss(torch::zeros_like(batch.target), batch, 0).item<double>();

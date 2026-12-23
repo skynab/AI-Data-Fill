@@ -146,6 +146,7 @@ std::vector<std::unique_ptr<Filler>> allBaselines() {
     fillers.push_back(std::make_unique<CubicFiller>());
     fillers.push_back(std::make_unique<RigidFiller>());
     fillers.push_back(std::make_unique<PcaFiller>());
+    fillers.push_back(std::make_unique<WeightedPcaFiller>());
     fillers.push_back(std::make_unique<CombinedFiller>());
     fillers.push_back(std::make_unique<NeighbourFiller>());
     fillers.push_back(std::make_unique<BlendedFiller>());

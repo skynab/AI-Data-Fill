@@ -273,6 +273,26 @@ void tidyNames(std::vector<std::string>& names, std::vector<std::string>& notes)
     if (renamed > 0) notes.push_back(std::to_string(renamed) + " markers renamed: their names were empty, repeated or had a comma");
 }
 
+std::string prefixOf(const std::string& name) {
+    const std::size_t colon = name.find(':');
+    return colon == std::string::npos ? "" : name.substr(0, colon + 1);
+}
+
+/// Which markers to keep. Some programs write a set of markers for every subject they know,
+/// though only one was there. If just one subject was ever measured, the others are left out.
+std::vector<std::size_t> withoutEmptySubjects(const std::vector<std::string>& names, const std::vector<std::size_t>& measured) {
+    std::set<std::string> present;
+    for (std::size_t m = 0; m < names.size(); ++m) {
+        if (measured[m] > 0 && !prefixOf(names[m]).empty()) present.insert(prefixOf(names[m]));
+    }
+    std::vector<std::size_t> kept;
+    for (std::size_t m = 0; m < names.size(); ++m) {
+        const std::string prefix = prefixOf(names[m]);
+        if (present.size() != 1 || prefix.empty() || present.contains(prefix)) kept.push_back(m);
+    }
+    return kept;
+}
+
 C3dRecording parse(Bytes bytes, const std::string& chosenUp) {
     if (bytes.size() < kBlock || bytes.byte(1) != kMagic || bytes.byte(0) == 0) throw std::runtime_error("not a C3D file");
     const std::size_t parameterStart = (bytes.byte(0) - std::size_t{1}) * kBlock;
@@ -325,7 +345,6 @@ C3dRecording parse(Bytes bytes, const std::string& chosenUp) {
     if (columns.size() < points) {
         result.notes.push_back("left out " + std::to_string(points - columns.size()) + " computed results that are not markers");
     }
-    tidyNames(names, result.notes);
 
     Sequence sequence(frames, columns.size(), rate);
     std::vector<std::size_t> zeroResidual(columns.size()), measured(columns.size());
@@ -359,8 +378,29 @@ C3dRecording parse(Bytes bytes, const std::string& chosenUp) {
             }
         }
     }
-    std::size_t computedMarkers = 0;
-    for (std::size_t m = 0; m < columns.size(); ++m) {
+
+    if (const std::vector<std::size_t> kept = withoutEmptySubjects(names, measured); kept.size() < columns.size()) {
+        result.notes.push_back("left out " + std::to_string(columns.size() - kept.size()) + " markers of subjects that were never measured");
+        Sequence smaller(frames, kept.size(), rate);
+        for (std::size_t k = 0; k < kept.size(); ++k) {
+            const std::size_t m = kept[k];  // Never less than k, so nothing is overwritten before it is read.
+            for (std::size_t t = 0; t < frames; ++t) {
+                if (sequence.valid(t, m)) smaller.setPoint(t, k, sequence.point(t, m));
+            }
+            names[k] = names[m];
+            zeroResidual[k] = zeroResidual[m];
+            measured[k] = measured[m];
+            zeroRuns[k] = zeroRuns[m];
+            for (FilledGap& run : zeroRuns[k]) run.marker = k;
+        }
+        names.resize(kept.size());
+        sequence = std::move(smaller);
+    }
+    tidyNames(names, result.notes);
+
+    std::size_t computedMarkers = 0, measuredMarkers = 0;
+    for (std::size_t m = 0; m < sequence.markers(); ++m) {
+        measuredMarkers += measured[m] > 0;
         if (zeroResidual[m] < measured[m]) {
             sequence.alreadyFilled.insert(sequence.alreadyFilled.end(), zeroRuns[m].begin(), zeroRuns[m].end());
         } else if (measured[m] > 0) {
@@ -368,7 +408,7 @@ C3dRecording parse(Bytes bytes, const std::string& chosenUp) {
         }
     }
     // If it is every marker, the program just did not record residuals.
-    if (computedMarkers > 0 && computedMarkers < columns.size()) {
+    if (computedMarkers > 0 && computedMarkers < measuredMarkers) {
         result.notes.push_back(std::to_string(computedMarkers) + " markers have a residual of 0 throughout, so may be computed rather than measured");
     }
     sequence.markerNames = std::move(names);

@@ -32,6 +32,7 @@ struct C3dRecording {
 /// A point is missing if its residual is negative, a coordinate is not finite, or it is at
 /// exactly (0, 0, 0), which some programs write instead. If the names have one subject prefix
 /// ("Anna:LASI"), it is removed, so that recordings of different people have the same names.
+/// Subjects without a single measured point are left out if another subject has some.
 ///
 /// Throws std::runtime_error naming the file if it is damaged, cut short or not C3D, and
 /// std::invalid_argument for a bad option.

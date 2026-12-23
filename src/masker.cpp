@@ -61,7 +61,65 @@ std::size_t mergedLength(const Sequence& s, std::size_t marker, std::size_t begi
     return end - begin;
 }
 
+/// Lays randomly chosen stretches of real recordings over `masked`.
+void copyGaps(Sequence& masked, const std::vector<GapPattern>& patterns, std::size_t longest, double target, Random& random) {
+    std::vector<double> ends;  // Running total of frames, so every real frame is equally likely.
+    double total = 0;
+    for (const GapPattern& p : patterns) {
+        if (p.markers != masked.markers() || p.missing.size() != p.frames * p.markers) {
+            throw std::invalid_argument("gap patterns must have the same markers as the recording");
+        }
+        ends.push_back(total += static_cast<double>(p.frames));
+    }
+    if (!(total > 0)) throw std::invalid_argument("there are no gap patterns");
+
+    std::size_t hidden = 0, fruitless = 0;
+    while (static_cast<double>(hidden) < target && fruitless < 1000) {
+        const double drawn = random.uniform(0, total);
+        std::size_t chosen = 0;
+        while (chosen + 1 < ends.size() && drawn >= ends[chosen]) ++chosen;
+        const GapPattern& p = patterns[chosen];
+        // The shorter of the two slides along the longer.
+        const std::size_t frames = std::min(p.frames, masked.frames());
+        const std::size_t from = random.integer(0, p.frames - frames), to = random.integer(0, masked.frames() - frames);
+        std::size_t newlyHidden = 0;
+        for (std::size_t m = 0; m < p.markers; ++m) {
+            const auto missing = [&](std::size_t t) { return p.missing[(from + t) * p.markers + m] != 0; };
+            for (std::size_t begin = 0; begin < frames; ++begin) {
+                if (!missing(begin)) continue;
+                std::size_t end = begin;
+                while (end < frames && missing(end)) ++end;
+                // Judge a gap by its real length, so that a piece of a long one is not passed off as short.
+                std::size_t realBegin = from + begin, realEnd = from + end;
+                while (realBegin > 0 && p.missing[(realBegin - 1) * p.markers + m]) --realBegin;
+                while (realEnd < p.frames && p.missing[realEnd * p.markers + m]) ++realEnd;
+                if (realEnd - realBegin <= longest && mergedLength(masked, m, to + begin, to + end) <= longest) {
+                    for (std::size_t t = to + begin; t < to + end; ++t) {
+                        if (!masked.valid(t, m)) continue;
+                        masked.setMissing(t, m);
+                        ++newlyHidden;
+                    }
+                }
+                begin = end;
+            }
+        }
+        hidden += newlyHidden;
+        fruitless = newlyHidden > 0 ? 0 : fruitless + 1;
+    }
+}
+
 }  // namespace
+
+GapPattern gapPatternOf(const Sequence& recording) {
+    GapPattern pattern{recording.frames(), recording.markers(), std::vector<std::uint8_t>(recording.validity().size())};
+    for (std::size_t m = 0; m < recording.markers(); ++m) {
+        for (const Gap& gap : findGaps(recording, m)) {
+            if (gap.end - gap.begin == recording.frames()) continue;
+            for (std::size_t t = gap.begin; t < gap.end; ++t) pattern.missing[t * recording.markers() + m] = 1;
+        }
+    }
+    return pattern;
+}
 
 Sequence hidePoints(const Sequence& clean, const MaskConfig& config, std::uint64_t seed) {
     check(config);
@@ -78,6 +136,10 @@ Sequence hidePoints(const Sequence& clean, const MaskConfig& config, std::uint64
     const double totalWeight = wholeEnd + config.edgeWeight;
 
     Random random(seed);
+    if (config.patterns) {
+        copyGaps(masked, *config.patterns, longest, target, random);
+        return masked;
+    }
     std::size_t hidden = 0;
     std::size_t rejectedInARow = 0;
     while (static_cast<double>(hidden) < target && rejectedInARow < 1000) {

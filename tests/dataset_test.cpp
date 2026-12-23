@@ -87,6 +87,18 @@ TEST(Dataset, LoadsAlreadyFilledPointsAsMissing) {
     EXPECT_TRUE(s.alreadyFilled.empty());
 }
 
+TEST(Dataset, LoadsGapPatterns) {
+    const TempFolder folder;
+    folder.write("a.csv", "# filled,A,1,1\n" + kRecording + "1,1,2,3\n2,,,\n3,1,2,3\n");
+    const auto patterns = loadGapPatterns(folder.path, {"A"}, 120);
+    ASSERT_EQ(patterns.size(), 1u);
+    EXPECT_EQ(patterns[0].missing, (std::vector<std::uint8_t>{0, 1, 1, 0}));
+    EXPECT_THROW(loadGapPatterns(folder.path, {"B"}, 120), std::runtime_error);
+    EXPECT_THROW(loadGapPatterns(folder.path, {"A"}, 100), std::runtime_error);
+    folder.write("a.csv", kRecording);
+    EXPECT_THROW(loadGapPatterns(folder.path, {"A"}, 120), std::runtime_error);  // No gaps.
+}
+
 TEST(Dataset, RejectsRecordingsThatDoNotMatch) {
     const TempFolder folder;
     folder.write("splits.txt", "training a\ntraining b\n");

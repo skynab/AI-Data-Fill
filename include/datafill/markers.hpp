@@ -35,14 +35,15 @@ enum class AbsentMarkers {
 
 struct ChosenMarkers {
     Sequence sequence;
-    std::vector<std::string> notes;  ///< Markers left out, absent, or present under two names.
+    std::vector<std::string> notes;  ///< Measured markers left out, and those absent or measured under two names.
 };
 
 /// Keeps the listed markers, in the order of the list and under its names. If a recording
-/// has a marker under several of its names, the first one in the list is used.
+/// has a marker under several of its names, the one with the most measured points is used, or
+/// the first in the list if they are equal.
 ChosenMarkers chooseMarkers(const Sequence& recording, const std::vector<MarkerChoice>& list, AbsentMarkers absent);
 
-/// A list to start from, given the marker names of each recording. Markers that every
+/// A list to start from, given the names of the markers measured in each recording. Markers that every
 /// recording has are listed; the others are commented out, with how many have them.
 std::string draftMarkerList(const std::vector<std::vector<std::string>>& recordings);
 

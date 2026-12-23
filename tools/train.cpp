@@ -8,6 +8,7 @@
 #include <future>
 #include <numbers>
 #include <stdexcept>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -39,6 +40,8 @@ constexpr const char* kUsage =
     "  --velocity F      weight of the velocity loss (default 5)\n"
     "  --max-gap N       longest gap in frames (default 60)\n"
     "  --fraction F      share of points to hide (default 0.1)\n"
+    "  --gaps-from DIR   copy the gaps in these raw recordings, which need the same markers,\n"
+    "                    instead of making them up\n"
     "  --seed N          seed for data, weights and gaps (default 1000)\n"
     "  --validation S    'held-out' sequences, or 'training' to check that the model can\n"
     "                    overfit (default held-out)\n"
@@ -46,7 +49,7 @@ constexpr const char* kUsage =
 
 int run(int argc, char** argv) {
     using namespace datafill;
-    std::string out, data, validation = "held-out";
+    std::string out, data, gapsFrom, validation = "held-out";
     std::size_t steps = 6000, batchSize = 0, window = 192, reportEvery = 1000;
     double rate = 1e-3, velocityWeight = 5;
     std::uint64_t seed = 1000;
@@ -58,6 +61,7 @@ int run(int argc, char** argv) {
     const bool proceed = parseOptions(argc, argv, kUsage, [&](const std::string& option, const char* value) {
         if (option == "--out") out = value;
         else if (option == "--data") data = value;
+        else if (option == "--gaps-from") gapsFrom = value;
         else if (option == "--steps") steps = parseInteger<std::size_t>(option, value);
         else if (option == "--sequences") synthetic.sequences = parseInteger<std::size_t>(option, value);
         else if (option == "--batch") batchSize = parseInteger<std::size_t>(option, value);
@@ -123,6 +127,10 @@ int run(int argc, char** argv) {
     if (training.empty()) throw std::invalid_argument("--sequences must be at least 1");
     if (validation == "training") {
         checks.assign(training.begin(), training.begin() + static_cast<std::ptrdiff_t>(std::min<std::size_t>(8, training.size())));
+    }
+    if (!gapsFrom.empty()) {
+        mask.patterns = std::make_shared<const std::vector<GapPattern>>(
+            loadGapPatterns(gapsFrom, training.front().markerNames, training.front().frameRate()));
     }
     const MemorySource checkSource(std::move(checks));
 

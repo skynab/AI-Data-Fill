@@ -7,6 +7,7 @@
 #include <utility>
 #include <vector>
 
+#include "datafill/masker.hpp"
 #include "datafill/sequence.hpp"
 
 namespace datafill {
@@ -44,6 +45,11 @@ void writeSplits(const Splits& splits, const std::filesystem::path& folder);
 /// split is empty, or if recordings differ in markers, marker order or frame rate.
 /// Points marked as already filled are loaded as missing.
 std::vector<Sequence> loadSplit(const std::filesystem::path& folder, Split split);
+
+/// The gaps of every recording below `folder`, for MaskConfig::patterns. Points marked as
+/// already filled count as gaps. Throws if there are none, or if a recording does not have
+/// exactly the markers and frame rate given.
+std::vector<GapPattern> loadGapPatterns(const std::filesystem::path& folder, const std::vector<std::string>& markerNames, float frameRate);
 
 /// Serves sequences already in memory.
 class MemorySource : public SequenceSource {

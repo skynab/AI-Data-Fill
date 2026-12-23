@@ -54,7 +54,8 @@ add_library(datafill
   src/rigid.cpp
   src/sequence.cpp
   src/synthetic.cpp
-  src/viewer.cpp)
+  src/viewer.cpp
+  src/weighted_pca.cpp)
 target_include_directories(datafill PUBLIC include PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/generated)
 target_link_libraries(datafill PRIVATE Eigen3::Eigen)
 

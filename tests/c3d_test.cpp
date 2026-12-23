@@ -173,6 +173,27 @@ TEST(C3d, FindsPointsMarkedAsFilled) {
     EXPECT_TRUE(read(file.build()).notes.empty());
 }
 
+TEST(C3d, LeavesOutSubjectsNeverMeasured) {
+    Builder file;
+    file.labels = {"Body1:A", "Body2:A", "Body2:B"};
+    file.frames = {{{0, 0, 0, -1}, {1, 2, 3, 1}, {4, 5, 6, 1}}, {{0, 0, 0, -1}, {1, 2, 3, 0}, {4, 5, 7, 1}}};
+    const C3dRecording r = read(file.build());
+    EXPECT_EQ(r.sequence.markerNames, (std::vector<std::string>{"A", "B"}));
+    expectPoint(r.sequence, 1, 1, {4, 5, 7});
+    ASSERT_EQ(r.sequence.alreadyFilled.size(), 1u);
+    EXPECT_EQ(r.sequence.alreadyFilled[0].marker, 0u);
+    EXPECT_EQ(r.notes.size(), 1u);
+    // Two people: keep both, apart.
+    file.frames[0][0] = {7, 8, 9, 1};
+    EXPECT_EQ(read(file.build()).sequence.markerNames, file.labels);
+}
+
+TEST(C3d, EmptyMarkersDoNotMakeTheOthersLookComputed) {
+    Builder file;
+    file.frames = {{{1, 2, 3, 0}, {0, 0, 0, -1}}, {{1, 2, 4, 0}, {0, 0, 0, -1}}};
+    EXPECT_TRUE(read(file.build()).notes.empty());
+}
+
 TEST(C3d, JoinsFilledFramesIntoRuns) {
     Builder file;
     file.frames.clear();

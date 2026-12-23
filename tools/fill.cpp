@@ -22,8 +22,8 @@ constexpr const char* kUsage =
     "Measured points are written back unchanged.\n"
     "  --in FILE       recording to fill\n"
     "  --out FILE      where to write the result; must not exist yet\n"
-    "  --method NAME   hold, linear, cubic, rigid, pca, combined, neighbour or blended\n"
-    "                  (default combined)\n"
+    "  --method NAME   hold, linear, cubic, rigid, pca, weighted, combined, neighbour\n"
+    "                  or blended (default blended)\n"
     "  --model FILE    fill with a trained model instead (needs a build with DATAFILL_BUILD_MODEL)\n";
 
 std::size_t countMissing(const datafill::Sequence& s) {
@@ -54,7 +54,7 @@ int run(int argc, char** argv) {
         throw std::invalid_argument("this build has no model support; configure with -DDATAFILL_BUILD_MODEL=ON");
 #endif
     } else {
-        if (method.empty()) method = "combined";
+        if (method.empty()) method = "blended";
         for (auto& candidate : allBaselines()) {
             if (candidate->name() == method) filler = std::move(candidate);
         }

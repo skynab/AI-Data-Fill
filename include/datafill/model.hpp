@@ -106,8 +106,8 @@ struct Batch {
     Batch to(torch::Device device) const;
 };
 
-/// Random windows, each turned about the vertical axis and masked. The same arguments
-/// always give the same batch.
+/// Random windows, every one as likely as any other, so long sequences give more of them. Each
+/// is turned about the vertical axis and masked. The same arguments always give the same batch.
 Batch makeBatch(const std::vector<Sequence>& sequences, std::size_t batchSize, std::size_t window,
                 const MaskConfig& mask, Base base, std::uint64_t seed);
 

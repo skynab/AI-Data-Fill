@@ -30,6 +30,7 @@ This generates synthetic motion, hides points, fills them with every method and 
 | `cubic` | Natural cubic spline through the measured points |
 | `rigid` | Moves with the visible markers that stay at a constant distance |
 | `pca` | Low-rank reconstruction fitted to the recording |
+| `weighted` | PCA with nearby markers counting most, one gap at a time, after Gløersen and Federolf (2016) |
 | `combined` | `rigid` or `cubic`, chosen for each gap |
 | `neighbour` | Learns from the recording where the marker sits relative to the markers that move with it |
 | `blended` | Averages `linear`, `cubic` and `neighbour`, weighted by the error each is expected to have |
@@ -81,8 +82,20 @@ Some files mark points as interpolated, which means gaps were filled before you 
 
 - `datafill_data` checks every recording, prints a summary, and assigns each subject to training, validation or test in `data/splits.txt`. Subjects already assigned never move. Add `--synthetic 30` to fill a new folder with sample recordings.
 - `datafill_eval` scores the validation split. Keep `--split test` for final results.
-- `datafill_fill` uses the `combined` method if no model is given.
+- `datafill_fill` uses the `blended` method if no model is given. It was the most accurate method without training on real recordings: see the rehearsal in [PLAN.md](PLAN.md).
 - A model remembers its markers and frame rate, and refuses recordings that differ.
+
+### Practise on realistic gaps
+
+Made-up gaps may not look like yours. If you have raw recordings, from before any gap filling, with the same markers and frame rate, copy their gaps instead:
+
+```bash
+./build/datafill_data --dir raw
+./build/datafill_eval --data data --gaps-from raw --max-gap 300
+./build/datafill_train --data data --gaps-from raw --max-gap 300 --out models/real.pt
+```
+
+The first command shows how long gaps last, how many markers are missing at once, and which go missing most. The others hide the same markers together for the same lengths of time, up to `--max-gap`. `--fraction` still sets how much is hidden: if it is far above the real share, copied gaps pile up and more markers are missing at once than really are.
 
 ## Look at a fill in 3D
 

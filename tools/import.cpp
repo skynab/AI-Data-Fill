@@ -85,7 +85,13 @@ int run(int argc, char** argv) {
         std::vector<std::vector<std::string>> names;
         for (const fs::path& file : files) {
             try {
-                names.push_back(readC3d(file, options).sequence.markerNames);
+                const Sequence s = readC3d(file, options).sequence;
+                names.emplace_back();
+                for (std::size_t m = 0; m < s.markers(); ++m) {
+                    std::size_t t = 0;
+                    while (t < s.frames() && !s.valid(t, m)) ++t;
+                    if (t < s.frames()) names.back().push_back(s.markerNames[m]);  // Never measured: no use to anyone.
+                }
             } catch (const std::runtime_error& error) {
                 std::fprintf(stderr, "error: %s\n", error.what());
                 ++failed;

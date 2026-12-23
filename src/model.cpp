@@ -325,6 +325,11 @@ Batch makeBatch(const std::vector<Sequence>& sequences, std::size_t batchSize, s
         if (s.markers() != markers) throw std::invalid_argument("training sequences must have the same markers");
         if (s.frames() < window) throw std::invalid_argument("a training sequence is shorter than the window");
     }
+    // Where each sequence's windows end in a list of every possible window.
+    std::vector<std::size_t> windowsUpTo;
+    for (const Sequence& s : sequences) {
+        windowsUpTo.push_back((windowsUpTo.empty() ? 0 : windowsUpTo.back()) + s.frames() - window + 1);
+    }
 
     struct Item {
         ModelInput input;
@@ -335,7 +340,8 @@ Batch makeBatch(const std::vector<Sequence>& sequences, std::size_t batchSize, s
     at::parallel_for(0, static_cast<std::int64_t>(batchSize), 1, [&](std::int64_t first, std::int64_t last) {
         for (std::int64_t i = first; i < last; ++i) {
             Random random(deriveSeed(seed, static_cast<std::uint64_t>(i)));
-            const Sequence& source = sequences[random.integer(0, sequences.size() - 1)];
+            const auto chosen = std::upper_bound(windowsUpTo.begin(), windowsUpTo.end(), random.integer(0, windowsUpTo.back() - 1));
+            const Sequence& source = sequences[static_cast<std::size_t>(chosen - windowsUpTo.begin())];
             const std::size_t start = random.integer(0, source.frames() - window);
             const Sequence truth = cropAndTurn(source, start, window, random.uniform(0, 2 * std::numbers::pi));
             const Sequence masked = hidePoints(truth, mask, deriveSeed(deriveSeed(seed, static_cast<std::uint64_t>(i)), 0));

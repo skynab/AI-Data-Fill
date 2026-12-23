@@ -1,6 +1,6 @@
 # Plan: filling missing 3D marker data
 
-Status: phases 1 to 3 and the phase 5 model are done on synthetic data; phase 4 needs the dataset. The dataset is expected in a few weeks (as of 2026-12-22).
+Status: phases 1 to 3 and the phase 5 model are done on synthetic data. Phase 4 has been [rehearsed on public recordings](#rehearsal-on-public-data) and needs the dataset. The dataset is expected in a few weeks (as of 2026-12-22).
 
 ## Problem
 
@@ -169,10 +169,9 @@ What is left is mostly corners at total dropouts, as linear interpolation has. T
 ### Phase 4: Real data
 
 - Convert the actual format to the project's CSV format (`datafill_import` does this for C3D), then inspect the data with `datafill_data` before training.
-- Measure `N`, frame rate, noise and, if raw captures are available, real gap statistics. Tune the masker to match.
+- Measure `N`, frame rate, noise and, if raw captures are available, real gap statistics. `datafill_data` reports the gaps, and `--gaps-from` copies them into training and evaluation.
 - Check whether the "clean" data was itself gap-filled. Points that C3D files mark as interpolated are already left out of training and evaluation. Fills that are not marked still have to be found some other way.
 - Split by subject, never by window. `datafill_data` does this if each subject has its own folder.
-- Training picks a recording at random, then a window within it. If recording lengths vary widely, weight the choice by length.
 - Rerun all baselines, then train the convolution and attention models.
 
 **Done when:** baselines and model are compared on held-out real recordings.
@@ -242,7 +241,7 @@ Use a fixed, seeded set of masks so methods are compared on the same gaps.
 |---|---|---|
 | [Kucherenko et al. 2018](https://arxiv.org/abs/1803.02665), neural networks on CMU data | Linear interpolation beat every other method, including theirs, on gaps of about 10 frames. The networks held up on gaps of seconds. They do not use frames after the gap | Always compare short gaps with interpolation. Long gaps are where a model earns its place. We use both sides of the gap |
 | [Holden 2018](https://theorangeduck.com/page/robust-solving-optical-motion-capture-data-denoising), markers to skeleton | Works on one frame at a time, in a frame fitted to torso markers, then smooths. Trained by hiding markers and by moving some up to tens of centimetres, which also covers mislabelled markers. Its author could not get networks that use time to match it | A different task: it outputs joints and needs skeleton data. Worth borrowing: a torso-aligned frame, and training with displaced markers if real data has mislabels |
-| [Gløersen and Federolf 2016](https://doi.org/10.1371/journal.pone.0152616), PCA on gait data | Weights markers by closeness to the missing one (Gaussian, 200 mm) and fills each marker separately. Median errors of 2-5 mm on real movement with gaps of 20-480 frames, against 12-116 mm for splines | On real movement PCA can be far better than our synthetic ranking suggests. Our version has no distance weights, so it is not a fair stand-in |
+| [Gløersen and Federolf 2016](https://doi.org/10.1371/journal.pone.0152616), PCA on gait data | Weights markers by closeness to the missing one (Gaussian, 200 mm) and fills each marker separately. Median errors of 2-5 mm on real movement with gaps of 20-480 frames, against 12-116 mm for splines | On real movement PCA can be far better than our synthetic ranking suggests. `weighted` now follows this method; see [below](#while-waiting-for-the-dataset) |
 | [Kucherenko et al. 2024](https://arxiv.org/abs/2410.14334), choosing metrics | Animators' ratings followed velocity error closely and position error only weakly. In their data, gaps averaged 1 second and a quarter of the markers | Do not rank methods on position error alone; the evaluator already reports velocity and segment length. Test gaps of about 120 frames with many markers missing |
 
 These results come from other datasets and protocols, so their numbers cannot be compared directly with ours.
@@ -262,7 +261,7 @@ These results come from other datasets and protocols, so their numbers cannot be
 
 ## While waiting for the dataset
 
-Phases 1 to 3 and the phase 5 model are complete, and so is the infrastructure for phase 4: a CSV recording format, dataset checks and summary, saved splits by subject, a tool that fills one file, and training and evaluation on files. It has been run only on synthetic recordings.
+Phases 1 to 3 and the phase 5 model are complete, and so is the infrastructure for phase 4: a CSV recording format, dataset checks and summary, saved splits by subject, a tool that fills one file, and training and evaluation on files. It has been run on synthetic and [public](#rehearsal-on-public-data) recordings.
 
 C3D import is also done. It reads 45 of 46 [sample files from c3d.org](https://www.c3d.org/sampledata.html) (sets 00, 01, 02, 03, 08, 26 and 29), from seven or more makers' systems; the other has no markers. Files holding the same recording in all six number formats give the same positions, to within the rounding of the whole-number formats. What those files say about real data:
 
@@ -282,6 +281,74 @@ A first look at real motion: one OptiTrack recording from set 29 (79 seconds, 34
 
 Both are still worse than holding still on gaps touching an end here, because the person hardly moves at either end, while the methods expect the recording's average movement. Do not tune for that on one recording.
 
-Next, rehearse phase 4 on public recordings of many people with the same markers. The CMU database is the obvious choice, but its server was not responding on 2026-12-22.
+**Distance-weighted PCA** (`weighted`) is done, as a fairer stand-in for Gløersen and Federolf than `pca`. It was written from the paper, not checked against the authors' code. Mean position error in mm on synthetic seeds 1 / 2 / 3:
+
+| | PCA | Weighted |
+|---|---|---|
+| Up to 60, all gaps | 37.52 / 39.39 / 31.13 | 37.20 / 41.92 / 31.29 |
+| Up to 60, 1 marker missing | 20.99 / 21.13 / 19.84 | 8.93 / 17.38 / 8.82 |
+| Up to 60, 2-4 missing | 21.39 / 27.18 / 19.77 | 15.98 / 24.50 / 15.88 |
+| Up to 300, all gaps | 122.29 / 93.37 / 89.30 | 133.84 / 123.40 / 106.89 |
+
+- It helps when few markers are missing, but is no better overall, and is worse on long gaps. `blended` is far ahead of both.
+- This is not the paper's setting. There, few markers had gaps; here nearly all do, which takes away its training frames and helpers. Judge it on real recordings.
+- One setting was changed from the paper's default after a test on seed 11: how close a helper with gaps of its own must be (1, not 0.5).
+
+**Copying real gaps** (`--gaps-from`) is done. Tried only on generated recordings, where the right markers went missing together for the right lengths.
+
+### Rehearsal on public data
+
+Phase 4 was rehearsed on [recordings of children and adolescents](https://zenodo.org/records/20504820) (CC BY 4.0): 43 people, 4604 files, 474 minutes at 90 fps, 53 markers, many tasks. They are in `data/susu`, which is git-ignored. `datafill_data` split them by person: 35 for training, 4 for validation, 4 for test. The test people have not been used.
+
+**The data.** Only 0.13% of points are missing, and no file marks points as filled, so it says little about real gaps. A sample of 60 recordings had no stretch smooth enough to be linear or cubic interpolation; fills made in other ways would not show. Recordings are short: half are under 501 frames, and 47 to 3352 in all.
+
+**Baselines** on the validation people, mean position error in mm, seed 1:
+
+| | Hold | Linear | Cubic | Rigid | PCA | Weighted | Combined | Neighbour | Blended |
+|---|---|---|---|---|---|---|---|---|---|
+| 1 frame | 4.06 | 0.61 | 0.63 | 0.50 | 0.48 | 0.55 | 0.48 | 0.59 | 0.44 |
+| 2-5 frames | 9.17 | 1.18 | 1.04 | 0.88 | 0.94 | 0.96 | 0.74 | 0.95 | 0.69 |
+| 6-15 frames | 24.30 | 4.18 | 2.52 | 2.75 | 3.49 | 3.00 | 1.54 | 2.68 | 1.53 |
+| 16-30 frames | 50.98 | 15.04 | 8.72 | 9.27 | 11.81 | 10.30 | 5.17 | 8.50 | 4.77 |
+| 31-60 frames | 95.65 | 34.19 | 20.10 | 18.18 | 24.07 | 22.80 | 12.00 | 15.03 | 9.25 |
+| All, gaps up to 60 | 63.65 | 20.93 | 12.31 | 11.59 | 15.17 | 14.08 | 7.35 | 9.89 | 5.96 |
+| Touching an end | 71.23 | 71.23 | 71.23 | 20.59 | 32.15 | 32.87 | 20.59 | 12.19 | 11.89 |
+| All, gaps up to 300 | 174.95 | 80.17 | 81.64 | 42.96 | 45.96 | 54.31 | 54.75 | 34.21 | 31.47 |
+
+- **`blended` is best overall at both limits.** On gaps up to 300, `neighbour` is slightly ahead with 1 to 16 markers missing, and at an end.
+- **`weighted` beats `pca` on gaps up to 60 but not up to 300,** and is well behind `blended` on both. Its weak showing on synthetic data was not only down to the data.
+- **Synthetic data was too hard,** not too easy, for most methods: the errors here are about half as large.
+
+**Model.** Attention, correcting `blended`, on 35 people, gaps up to 60 frames, 192-frame window, 6000 steps (`models/susu-attention.pt`, not in git). It skipped 481 recordings shorter than the window. The same gaps for both, mean position error in mm on the validation people:
+
+| | Blended | Model |
+|---|---|---|
+| 1 frame | 0.44 | 0.44 |
+| 2-5 frames | 0.69 | 0.67 |
+| 6-15 frames | 1.53 | 1.38 |
+| 16-30 frames | 4.77 | 4.16 |
+| 31-60 frames | 9.25 | 8.14 |
+| 1 marker missing | 1.41 | 1.47 |
+| 2-4 missing | 2.05 | 2.10 |
+| 5-8 missing | 4.60 | 4.52 |
+| 9-16 missing | 5.41 | 5.26 |
+| 17+ missing | 7.73 | 6.35 |
+| All, seed 1 | 5.96 | 5.24 |
+| All, seed 2 | 5.58 | 4.96 |
+| Jumps over 20 mm, seeds 1 / 2 | 1915 / 1903 | 1944 / 1996 |
+| All, gaps up to 300, seed 1 | 31.47 | 30.68 |
+| Jumps, gaps up to 300, seed 1 | 3088 | 5031 |
+
+- **The model is 11-12% better than `blended`, not the 60% or more it managed over `combined` on synthetic data.** As expected, most of that margin was the synthetic motion.
+- **Nearly all of the gain is when 17 or more markers are missing at once.** With 1 to 4 missing it is slightly worse. Whether it is worth using depends on how often that many vanish in real captures, which this dataset cannot say.
+- **Do not use it for gaps longer than it was trained on:** hardly more accurate, and many more jumps.
+- Validation error was still falling slowly (5.50, 4.98, 4.87 mm at 2000, 4000 and 6000 steps). It was one training run, and four people to score on.
+
+**Problems it found in our tools, all fixed:**
+
+- Some files hold two sets of markers, one of them empty, and which one changes between files. The marker list could pick the empty one. Subjects that were never measured are now left out, and the name with the most points wins.
+- The drafted marker list included 66 markers that never had a position.
+- A note wrongly said markers may be computed when the rest were just empty.
+- Training picked short and long recordings equally often. Now every window is equally likely.
 
 When requesting the data, ask for a small sample file early, the answers to the questions above, and whether any gaps were already filled.

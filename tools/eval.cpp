@@ -19,7 +19,7 @@ namespace {
 
 constexpr const char* kUsage =
     "Usage: datafill_eval [options]\n"
-    "  --method NAME   show one method in detail: hold, linear, cubic, rigid, pca,\n"
+    "  --method NAME   show one method in detail: hold, linear, cubic, rigid, pca, weighted,\n"
     "                  combined, neighbour, blended or model (default: compare them all)\n"
     "  --model FILE    include a trained model (needs a build with DATAFILL_BUILD_MODEL)\n"
     "  --data DIR      score on a dataset instead of synthetic motion\n"
@@ -29,18 +29,21 @@ constexpr const char* kUsage =
     "  --frames N      frames per sequence (default 1000)\n"
     "  --max-gap N     longest gap in frames (default 60)\n"
     "  --fraction F    share of points to hide (default 0.1)\n"
+    "  --gaps-from DIR copy the gaps in these raw recordings, which need the same markers,\n"
+    "                  instead of making them up\n"
     "  --seed N        seed for the motion and the gaps (default 1)\n";
 
 int run(int argc, char** argv) {
     using namespace datafill;
     SyntheticConfig synthetic;
     MaskConfig mask;
-    std::string method, modelPath, data;
+    std::string method, modelPath, data, gapsFrom;
     Split split = Split::validation;
     const bool proceed = parseOptions(argc, argv, kUsage, [&](const std::string& option, const char* value) {
         if (option == "--method") method = value;
         else if (option == "--model") modelPath = value;
         else if (option == "--data") data = value;
+        else if (option == "--gaps-from") gapsFrom = value;
         else if (option == "--split") split = parseSplit(value);
         else if (option == "--sequences") synthetic.sequences = parseInteger<std::size_t>(option, value);
         else if (option == "--frames") synthetic.frames = parseInteger<std::size_t>(option, value);
@@ -65,6 +68,10 @@ int run(int argc, char** argv) {
     std::unique_ptr<SequenceSource> source;
     if (data.empty()) source = std::make_unique<SyntheticSource>(synthetic);
     else source = std::make_unique<MemorySource>(loadSplit(data, split));
+    if (!gapsFrom.empty()) {
+        const Sequence first = source->load(0);
+        mask.patterns = std::make_shared<const std::vector<GapPattern>>(loadGapPatterns(gapsFrom, first.markerNames, first.frameRate()));
+    }
     std::vector<Report> reports;
     for (const auto& filler : fillers) {
         if (!method.empty() && filler->name() != method) continue;

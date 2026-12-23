@@ -58,6 +58,11 @@ ChosenMarkers chooseMarkers(const Sequence& recording, const std::vector<MarkerC
     std::map<std::string, std::size_t> columns;
     for (std::size_t m = 0; m < recording.markers(); ++m) columns.emplace(recording.markerNames[m], m);
 
+    std::vector<std::size_t> measured(recording.markers());
+    for (std::size_t t = 0; t < recording.frames(); ++t) {
+        for (std::size_t m = 0; m < recording.markers(); ++m) measured[m] += recording.valid(t, m);
+    }
+
     ChosenMarkers result;
     std::vector<std::optional<std::size_t>> sources;
     std::vector<std::string> names, notFound;
@@ -66,14 +71,16 @@ ChosenMarkers chooseMarkers(const Sequence& recording, const std::vector<MarkerC
         std::optional<std::size_t> source;
         std::vector<std::string> candidates{choice.name};
         candidates.insert(candidates.end(), choice.otherNames.begin(), choice.otherNames.end());
+        std::size_t withPoints = 0;
         for (const std::string& name : candidates) {
             const auto column = columns.find(name);
             if (column == columns.end()) continue;
-            if (source) {
-                result.notes.push_back("used " + recording.markerNames[*source] + " for " + choice.name + ", not " + name);
-            } else {
-                source = column->second;
-            }
+            withPoints += measured[column->second] > 0;
+            if (!source || measured[column->second] > measured[*source]) source = column->second;
+        }
+        if (withPoints > 1) {
+            result.notes.push_back("used " + recording.markerNames[*source] + " for " + choice.name + ", though it has points under " +
+                                   std::to_string(withPoints) + " names");
         }
         if (source) used.insert(*source);
         else notFound.push_back(choice.name);
@@ -87,7 +94,7 @@ ChosenMarkers chooseMarkers(const Sequence& recording, const std::vector<MarkerC
     }
     std::vector<std::string> dropped;
     for (std::size_t m = 0; m < recording.markers(); ++m) {
-        if (!used.contains(m)) dropped.push_back(recording.markerNames[m]);
+        if (measured[m] > 0 && !used.contains(m)) dropped.push_back(recording.markerNames[m]);
     }
     if (!dropped.empty()) result.notes.push_back("left out " + std::to_string(dropped.size()) + " markers: " + joined(dropped));
 

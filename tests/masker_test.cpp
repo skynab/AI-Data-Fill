@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <memory>
 #include <stdexcept>
 #include <vector>
 
@@ -147,6 +148,55 @@ TEST(Masker, ShortSequencesTerminateAndKeepOneFramePerMarker) {
     const Sequence masked = hidePoints(cleanSequence(5), config, 1);
     for (const MarkerGap& g : gaps(masked)) EXPECT_LT(g.end - g.begin, 5u);
     EXPECT_EQ(missingFraction(hidePoints(cleanSequence(1), config, 1)), 0);
+}
+
+/// 45 markers, 2000 frames: 3 and 7 are missing together for 30 frames, 9 alone for 5 and, too
+/// long to copy, 12 for 200. Marker 20 was never measured.
+MaskConfig copying(const Sequence& like) {
+    Sequence raw = cleanSequence(2000);
+    for (std::size_t t = 500; t < 530; ++t) raw.setMissing(t, 3), raw.setMissing(t, 7);
+    for (std::size_t t = 900; t < 905; ++t) raw.setMissing(t, 9);
+    for (std::size_t t = 1200; t < 1400; ++t) raw.setMissing(t, 12);
+    for (std::size_t t = 0; t < 2000; ++t) raw.setMissing(t, 20);
+    EXPECT_EQ(raw.markers(), like.markers());
+    MaskConfig config;
+    config.targetFraction = 0.004;
+    config.patterns = std::make_shared<const std::vector<GapPattern>>(std::vector{gapPatternOf(raw)});
+    return config;
+}
+
+TEST(Masker, CopiesRealGaps) {
+    const Sequence clean = cleanSequence(1000);
+    const MaskConfig config = copying(clean);
+    std::size_t whole = 0;
+    for (std::uint64_t seed = 0; seed < 5; ++seed) {
+        const Sequence masked = hidePoints(clean, config, seed);
+        EXPECT_GE(missingFraction(masked), 0.004);
+        EXPECT_EQ(masked.validity(), hidePoints(clean, config, seed).validity());
+        for (const MarkerGap& g : gaps(masked)) {
+            EXPECT_TRUE(g.marker == 3 || g.marker == 7 || g.marker == 9) << g.marker;
+            EXPECT_LE(g.end - g.begin, 60u);
+            whole += g.end - g.begin == 30;
+        }
+        for (std::size_t t = 0; t < masked.frames(); ++t) EXPECT_EQ(masked.valid(t, 3), masked.valid(t, 7));
+    }
+    EXPECT_GT(whole, 0u);
+}
+
+TEST(Masker, CopiesGapsIntoShorterAndLongerRecordings) {
+    for (const std::size_t frames : {150u, 3000u}) {
+        const Sequence clean = cleanSequence(frames);
+        EXPECT_GT(missingFraction(hidePoints(clean, copying(clean), 1)), 0) << frames;
+    }
+}
+
+TEST(Masker, RejectsPatternsThatDoNotMatch) {
+    const Sequence clean = cleanSequence(100);
+    MaskConfig config;
+    config.patterns = std::make_shared<const std::vector<GapPattern>>(std::vector{gapPatternOf(Sequence(100, 3, 100))});
+    EXPECT_THROW(hidePoints(clean, config, 1), std::invalid_argument);
+    config.patterns = std::make_shared<const std::vector<GapPattern>>();
+    EXPECT_THROW(hidePoints(clean, config, 1), std::invalid_argument);
 }
 
 TEST(Masker, RejectsBadConfig) {

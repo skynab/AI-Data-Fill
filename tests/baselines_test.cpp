@@ -146,6 +146,32 @@ TEST(Combined, PicksOneMethodPerGap) {
     EXPECT_TRUE(fillsLike(atEnd, RigidFiller()));
 }
 
+TEST(WeightedPca, RecoversAMarkerOnATumblingBody) {
+    std::vector<Path> paths;
+    for (const Vec3 p : {vec(0, 0, 0), vec(100, 0, 0), vec(0, 120, 0), vec(0, 0, 90), vec(80, 70, 60)}) paths.push_back(onTumblingBody(p));
+    const Sequence truth = record(300, paths);
+    EXPECT_LT(worstError(truth, WeightedPcaFiller().fill(hide(truth, 4, 100, 180))), 0.1);
+    EXPECT_LT(worstError(truth, WeightedPcaFiller().fill(hide(truth, 4, 0, 60))), 0.1);  // Touches the start.
+}
+
+TEST(WeightedPca, LearnsHowAMarkerShiftsWithItsHelpers) {
+    // The hidden marker moves by half as much as one helper does, relative to the rest.
+    const auto bend = [](double t) { return 30 * std::sin(0.13 * t); };
+    const Sequence truth = record(400, {onTumblingBody(vec(0, 0, 0)), onTumblingBody(vec(100, 0, 0)), onTumblingBody(vec(0, 120, 0)),
+                                        onTumblingBody(vec(0, 0, 90)),
+                                        [&](double t) { return onTumblingBody(vec(60, 60 + bend(t), 0))(t); },
+                                        [&](double t) { return onTumblingBody(vec(60, 30 + bend(t) / 2, 40))(t); }});
+    const Sequence masked = hide(truth, 5, 150, 230);
+    EXPECT_LT(worstError(truth, WeightedPcaFiller().fill(masked)), 3);
+    EXPECT_GT(worstError(truth, LinearFiller().fill(masked)), 50);
+}
+
+TEST(WeightedPca, FallsBackToLinearWithoutHelpers) {
+    const Sequence truth = record(50, {kLine, kCurve});
+    const Sequence masked = hide(truth, 0, 10, 40);
+    EXPECT_LT(worstError(truth, WeightedPcaFiller().fill(masked)), 1e-4);
+}
+
 TEST(Pca, RecoversCorrelatedMotion) {
     // Every marker is driven by the same two signals, so two components describe the shape.
     std::vector<Path> paths;

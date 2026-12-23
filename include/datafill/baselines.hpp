@@ -107,6 +107,39 @@ private:
     PcaConfig config_;
 };
 
+struct WeightedPcaConfig {
+    /// How quickly a marker's influence falls with its mean distance from the missing one.
+    double sigmaMm = 200;
+    /// Weight of the missing marker itself. Has to be small, but not 0.
+    double targetWeight = 0.02;
+    /// Keep the fewest components whose singular values add up to this share of the total.
+    double explained = 0.99;
+    /// A helper with gaps of its own is used only if it is closer than this share of the
+    /// missing marker's mean distance to all others. The paper's default is 0.5, but 1 was
+    /// better on two of its three datasets, and is here, where most markers have gaps.
+    double neighbourhood = 1;
+    /// Remove the helpers' turning as well as their position. Not in the paper.
+    bool removeRotation = true;
+};
+
+/// PCA with nearby markers counting most, filling one gap at a time: the second strategy of
+/// Gloersen and Federolf (2016).
+///
+/// Written from the paper, not checked against its authors' code. Differences: helpers are
+/// chosen for each gap rather than each marker, turning is removed, and the fill is offset to
+/// meet the measured points. Gaps with fewer than three usable helpers are linear.
+class WeightedPcaFiller : public Filler {
+public:
+    explicit WeightedPcaFiller(WeightedPcaConfig config = {}) : config_(config) {}
+    std::string name() const override { return "weighted"; }
+
+protected:
+    void predict(const Sequence& input, Sequence& output) const override;
+
+private:
+    WeightedPcaConfig config_;
+};
+
 /// Predicts each missing marker from the markers that move with it.
 ///
 /// For every set of helpers visible during a gap, it learns from the rest of the recording

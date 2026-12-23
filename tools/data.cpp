@@ -5,9 +5,12 @@
 #include <cstdio>
 #include <filesystem>
 #include <limits>
+#include <map>
+#include <numeric>
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "datafill/csv.hpp"
@@ -62,6 +65,9 @@ int run(int argc, char** argv) {
     std::size_t shortest = std::numeric_limits<std::size_t>::max(), longest = 0, frames = 0;
     double seconds = 0;
     std::vector<double> gapLengths;
+    constexpr std::array<std::size_t, 5> kTogether = {1, 4, 8, 16, std::numeric_limits<std::size_t>::max()};
+    std::array<std::size_t, kTogether.size()> together{};  // Frames, by how many markers are in a gap.
+    std::map<std::string, std::pair<std::size_t, std::size_t>> byMarker;  // Frames in a gap, and frames in all.
     std::array<float, 3> low, high;
     low.fill(std::numeric_limits<float>::infinity());
     high.fill(-std::numeric_limits<float>::infinity());
@@ -96,6 +102,20 @@ int run(int argc, char** argv) {
                 if (atStart || atEnd) ++edgeGaps;
             }
         }
+        const GapPattern pattern = gapPatternOf(s);
+        for (std::size_t t = 0; t < s.frames(); ++t) {
+            std::size_t count = 0;
+            for (std::size_t m = 0; m < s.markers(); ++m) count += pattern.missing[t * s.markers() + m];
+            if (count == 0) continue;
+            std::size_t i = 0;
+            while (count > kTogether[i]) ++i;
+            ++together[i];
+        }
+        for (std::size_t m = 0; m < s.markers(); ++m) {
+            auto& [inGap, all] = byMarker[s.markerNames[m]];
+            all += s.frames();
+            for (std::size_t t = 0; t < s.frames(); ++t) inGap += pattern.missing[t * s.markers() + m];
+        }
         for (std::size_t i = 0; i < s.points().size(); ++i) {
             low[i % 3] = std::min(low[i % 3], s.points()[i]);  // Comparisons with NaN keep the old value.
             high[i % 3] = std::max(high[i % 3], s.points()[i]);
@@ -120,6 +140,20 @@ int run(int argc, char** argv) {
         std::printf("gaps            %zu (%zu touch a start or end)\n", gapLengths.size(), edgeGaps);
         std::printf("gap length      median %.0f, 95th percentile %.0f, longest %.0f frames\n", percentile(gapLengths, 0.5),
                     percentile(gapLengths, 0.95), *std::max_element(gapLengths.begin(), gapLengths.end()));
+    }
+    if (const std::size_t withGaps = std::accumulate(together.begin(), together.end(), std::size_t{0}); withGaps > 0) {
+        const auto percent = [](std::size_t part, std::size_t whole) { return 100.0 * static_cast<double>(part) / static_cast<double>(whole); };
+        std::printf("frames in gaps  %.1f%% have a marker missing. How many at once, as a share of those:\n", percent(withGaps, frames));
+        std::printf("                1: %.0f%%, 2-4: %.0f%%, 5-8: %.0f%%, 9-16: %.0f%%, 17+: %.0f%%\n", percent(together[0], withGaps),
+                    percent(together[1], withGaps), percent(together[2], withGaps), percent(together[3], withGaps), percent(together[4], withGaps));
+        std::vector<std::pair<double, std::string>> worst;
+        for (const auto& [name, counts] : byMarker) worst.emplace_back(percent(counts.first, counts.second), name);
+        std::sort(worst.rbegin(), worst.rend());
+        std::printf("most missing    ");
+        for (std::size_t i = 0; i < std::min<std::size_t>(5, worst.size()); ++i) {
+            std::printf("%s%s %.1f%%", i > 0 ? ", " : "", worst[i].second.c_str(), worst[i].first);
+        }
+        std::printf(" of frames\n");
     }
     if (neverMeasured > 0) std::printf("never measured  %zu markers, counted once per recording\n", neverMeasured);
     if (markerSets.size() > 1) std::printf("WARNING: %zu different marker lists; one model needs the same markers in the same order\n", markerSets.size());
