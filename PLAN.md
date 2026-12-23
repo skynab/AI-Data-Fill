@@ -167,7 +167,7 @@ What is left is mostly corners at total dropouts, as linear interpolation has. T
 
 ### Phase 4: Real data
 
-- Convert the actual format to the project's CSV format, then inspect the data with `datafill_data` before training.
+- Convert the actual format to the project's CSV format (`datafill_import` does this for C3D), then inspect the data with `datafill_data` before training.
 - Measure `N`, frame rate, noise and, if raw captures are available, real gap statistics. Tune the masker to match.
 - Check whether the "clean" data was itself gap-filled. If so, exclude those spans from training loss and evaluation where they can be identified.
 - Split by subject, never by window. `datafill_data` does this if each subject has its own folder.
@@ -261,4 +261,8 @@ These results come from other datasets and protocols, so their numbers cannot be
 
 ## While waiting for the dataset
 
-Phases 1 to 3 and the phase 5 model are complete, and so is the infrastructure for phase 4: a CSV recording format, dataset checks and summary, saved splits by subject, a tool that fills one file, and training and evaluation on files. It has been run only on synthetic recordings. When requesting the data, ask for a small sample file early, the answers to the questions above, and whether any gaps were already filled.
+Phases 1 to 3 and the phase 5 model are complete, and so is the infrastructure for phase 4: a CSV recording format, dataset checks and summary, saved splits by subject, a tool that fills one file, and training and evaluation on files. It has been run only on synthetic recordings.
+
+C3D import is also done, but has been tested only on files we generated from the format's description. Check it on files from real capture software before relying on it. Next, rehearse phase 4 on public recordings of people.
+
+When requesting the data, ask for a small sample file early, the answers to the questions above, and whether any gaps were already filled.

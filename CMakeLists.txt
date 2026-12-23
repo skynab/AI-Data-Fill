@@ -41,6 +41,7 @@ configure_file(src/viewer_page.hpp.in generated/viewer_page.hpp @ONLY)
 
 add_library(datafill
   src/blended.cpp
+  src/c3d.cpp
   src/csv.cpp
   src/dataset.cpp
   src/evaluator.cpp
@@ -64,6 +65,8 @@ add_executable(datafill_view tools/view.cpp)
 target_link_libraries(datafill_view PRIVATE datafill)
 add_executable(datafill_data tools/data.cpp)
 target_link_libraries(datafill_data PRIVATE datafill)
+add_executable(datafill_import tools/import.cpp)
+target_link_libraries(datafill_import PRIVATE datafill)
 
 if(DATAFILL_BUILD_MODEL)
   list(APPEND CMAKE_PREFIX_PATH "${CMAKE_CURRENT_SOURCE_DIR}/third_party/libtorch")
@@ -85,6 +88,7 @@ if(DATAFILL_BUILD_TESTS)
   include(GoogleTest)
   add_executable(datafill_tests
     tests/baselines_test.cpp
+    tests/c3d_test.cpp
     tests/csv_test.cpp
     tests/dataset_test.cpp
     tests/evaluator_test.cpp

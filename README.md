@@ -53,6 +53,14 @@ Training uses a GPU if there is one. The model learns a correction to the `combi
 
 A dataset is a folder of CSV recordings, with one subfolder per subject. The format is described in `include/datafill/csv.hpp`: millimetres, Y up, and empty cells for missing points. The `data/` folder is git-ignored.
 
+C3D recordings can be converted. Put each subject in a folder of its own:
+
+```bash
+./build/datafill_import --in captures --out data
+```
+
+This converts to millimetres and Y up, and removes a subject prefix from marker names. If a file does not record which axis is up, it stops and asks for `--up`. It also says if a file marks points as interpolated, which means gaps were probably filled already.
+
 ```bash
 ./build/datafill_data --dir data
 ./build/datafill_train --data data --out models/real.pt
@@ -75,4 +83,4 @@ This writes one web page that works in any browser and uses nothing from the net
 
 ## Add a method
 
-Derive from `Filler` in `include/datafill/filler.hpp` and implement `predict()`. The base class keeps measured points unchanged and hides missing values from the method. To use a new file format, convert it to the CSV format with `writeCsv()`.
+Derive from `Filler` in `include/datafill/filler.hpp` and implement `predict()`. The base class keeps measured points unchanged and hides missing values from the method. To use a new file format, convert it to the CSV format with `writeCsv()`, as `tools/import.cpp` does for C3D.
