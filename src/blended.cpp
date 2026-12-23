@@ -170,6 +170,7 @@ private:
     static constexpr std::size_t kMaxHelpers = 6;
     static constexpr std::size_t kMinExamples = 12;
     static constexpr std::size_t kMaxExamples = 160;
+    static constexpr double kMaxLag = 24;  ///< Frames apart at which two misses still say how quickly it changes.
 
     const Sequence& input_;
     Sequence linear_;
@@ -268,10 +269,10 @@ private:
             if (examples.size() >= kMinExamples || p.helpers.empty()) break;
         }
         if (examples.empty()) return p;
-        if (examples.size() > kMaxExamples) {
-            std::vector<std::size_t> kept(kMaxExamples);
-            for (std::size_t i = 0; i < kMaxExamples; ++i) kept[i] = examples[i * examples.size() / kMaxExamples];
-            examples = std::move(kept);
+        const std::vector<std::size_t> every = examples;
+        if (every.size() > kMaxExamples) {
+            examples.resize(kMaxExamples);
+            for (std::size_t i = 0; i < kMaxExamples; ++i) examples[i] = every[i * every.size() / kMaxExamples];
         }
 
         const auto helperCount = static_cast<Eigen::Index>(p.helpers.size());
@@ -300,12 +301,15 @@ private:
 
         // Rows of y: the marker, following the helpers. Rows of x: what is left of the helpers' own movement.
         Eigen::MatrixXd x(rows, helperCount * 3), y(rows, 3);
-        for (Eigen::Index r = 0; r < rows; ++r) {
-            const Points& q = points[static_cast<std::size_t>(r)];
+        const auto describe = [&](std::size_t t, const Points& q, auto&& helpersRow, auto&& markerRow) {
             const Local local = align(p, q);
-            y.row(r) = local.apply(inBody(bodies_.at(examples[static_cast<std::size_t>(r)]), examples[static_cast<std::size_t>(r)], marker)).transpose();
+            markerRow = local.apply(inBody(bodies_.at(t), t, marker)).transpose();
             const Points moved = (local.rotation * (q.colwise() - local.from)).colwise() + local.to;
-            x.row(r) = moved.reshaped().transpose();
+            helpersRow = moved.reshaped().transpose();
+        };
+        for (Eigen::Index r = 0; r < rows; ++r) {
+            const auto i = static_cast<std::size_t>(r);
+            describe(examples[i], points[i], x.row(r), y.row(r));
         }
         // Learn from one half of the recording and test on the other, both ways round. This
         // gives an honest error, and shows whether the slope is worth using at all.
@@ -329,18 +333,35 @@ private:
         if (helperCount > 0 && sloped < plain) p.slope = fitSlope(x, y);
         const double squares = helperCount > 0 ? std::min(plain, sloped) : plain;
         // How quickly the miss changes tells how far a measured point can be trusted to correct it.
-        const Eigen::MatrixXd fitted = p.slope.size() > 0
-            ? Eigen::MatrixXd(((x.rowwise() - p.helperMean.transpose()) * p.slope.transpose()).rowwise() + p.mean.transpose())
-            : Eigen::MatrixXd(p.mean.transpose().replicate(rows, 1));
-        const Eigen::MatrixXd misses = y - fitted;
+        const auto missesOf = [&](const Eigen::MatrixXd& helpersRows, const Eigen::MatrixXd& markerRows) -> Eigen::MatrixXd {
+            const Eigen::MatrixXd misses = markerRows.rowwise() - p.mean.transpose();
+            if (p.slope.size() == 0) return misses;
+            return misses - (helpersRows.rowwise() - p.helperMean.transpose()) * p.slope.transpose();
+        };
+        const Eigen::MatrixXd misses = missesOf(x, y);
         if (rows >= static_cast<Eigen::Index>(kMinExamples)) p.error = std::hypot(std::sqrt(squares / static_cast<double>(rows)), kNoiseMm);
         double change = 0, lags = 0, count = 0;
         for (Eigen::Index r = 1; r < rows; ++r) {
             const auto lag = static_cast<double>(examples[static_cast<std::size_t>(r)] - examples[static_cast<std::size_t>(r - 1)]);
-            if (lag > 24) continue;
+            if (lag > kMaxLag) continue;
             change += (misses.row(r) - misses.row(r - 1)).squaredNorm();
             lags += lag;
             ++count;
+        }
+        if (count < static_cast<double>(kMinExamples) && every.size() > examples.size()) {
+            // In a long recording the examples are too far apart to tell, so give each a partner nearby.
+            constexpr std::size_t kPartnerLag = 8;
+            change = lags = count = 0;
+            Eigen::MatrixXd px(1, helperCount * 3), py(1, 3);
+            for (Eigen::Index r = 0; r < rows; ++r) {
+                const std::size_t t = examples[static_cast<std::size_t>(r)];
+                const auto next = std::lower_bound(every.begin(), every.end(), t + kPartnerLag);
+                if (next == every.end() || static_cast<double>(*next - t) > kMaxLag) continue;
+                describe(*next, helperPoints(p, bodies_.at(*next), *next), px.row(0), py.row(0));
+                change += (missesOf(px, py) - misses.row(r)).squaredNorm();
+                lags += static_cast<double>(*next - t);
+                ++count;
+            }
         }
         if (count > 0 && std::isfinite(p.error)) {
             const double kept = 1 - change / count / (2 * p.error * p.error);

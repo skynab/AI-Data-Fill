@@ -273,11 +273,13 @@ A first look at real motion: one OptiTrack recording from set 29 (79 seconds, 34
 
 | | Linear | Cubic | Rigid | PCA | Combined | Neighbour | Blended |
 |---|---|---|---|---|---|---|---|
-| Gaps up to 60 | 40.36 | 18.68 | 26.20 | 27.91 | 17.33 | 31.18 | 16.09 |
-| Gaps up to 300 | 143.06 | 175.71 | 98.39 | 103.73 | 163.20 | 94.96 | 84.76 |
-| Up to 60, touching an end | 7.59 | 7.59 | 6.14 | 4.79 | 6.14 | 70.73 | 53.79 |
+| Gaps up to 60 | 40.36 | 18.68 | 26.20 | 27.91 | 17.33 | 22.40 | 12.97 |
+| Gaps up to 300 | 143.06 | 175.71 | 98.39 | 103.73 | 163.20 | 86.90 | 81.77 |
+| Up to 60, touching an end | 7.59 | 7.59 | 6.14 | 4.79 | 6.14 | 20.82 | 20.47 |
 
-`blended` is best overall here too, but it and `neighbour` were far worse than the rest on gaps touching an end. Look into that first.
+`blended` is best overall here too. These scores are from after a fix that this recording led to. In recordings over about 3,800 frames, `neighbour` could not measure how quickly a marker returns to its usual place on the body, and used a fixed guess that was much too fast. On gaps touching an end, `neighbour` was 70.73 mm off and `blended` 53.79. Our synthetic recordings were too short to show it, so also test on long ones.
+
+Both are still worse than holding still on gaps touching an end here, because the person hardly moves at either end, while the methods expect the recording's average movement. Do not tune for that on one recording.
 
 Next, rehearse phase 4 on public recordings of many people with the same markers. The CMU database is the obvious choice, but its server was not responding on 2026-12-22.
 

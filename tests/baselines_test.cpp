@@ -194,6 +194,21 @@ TEST(Neighbour, KeepsGoingWhenHelpersComeAndGo) {
     EXPECT_GT(errorOnMarker0(CombinedFiller()), 20);
 }
 
+TEST(Neighbour, StaysNearTheLastMeasurementInLongRecordings) {
+    // The marker's place on the body changes slowly, and is far from its average at both
+    // ends. Nothing else shows that, so the fill should stay close to where it last was.
+    constexpr std::size_t kFrames = 6000;
+    const Sequence body = tumbling(kFrames);
+    Sequence truth(kFrames, body.markers() + 1, body.frameRate());
+    for (std::size_t t = 0; t < kFrames; ++t) {
+        for (std::size_t m = 0; m < body.markers(); ++m) truth.setPoint(t, m + 1, body.point(t, m));
+        const double turn = 2 * 3.14159265 * static_cast<double>(t) / kFrames;
+        truth.setPoint(t, 0, onTumblingBody({60, static_cast<float>(200 * std::cos(turn)), 0})(static_cast<double>(t)));
+    }
+    EXPECT_LT(worstError(truth, NeighbourFiller().fill(hide(truth, 0, 0, 40))), 30) << "gap at the start";
+    EXPECT_LT(worstError(truth, NeighbourFiller().fill(hide(truth, 0, kFrames - 40, kFrames))), 30) << "gap at the end";
+}
+
 TEST(Neighbour, LearnsHowAMarkerShiftsAsItsNeighboursBend) {
     // The helpers' shape changes with one signal, and the marker moves with it.
     std::vector<Path> paths{[](double t) { return vec(100 + 3 * t, 40 * std::sin(0.05 * t), 0); }};
