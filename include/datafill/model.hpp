@@ -47,6 +47,8 @@ struct ModelConfig {
     /// either side leaves these unset (empty, or 0).
     std::vector<std::string> markerNames;
     float frameRate = 0;
+    /// Longest gap it was trained on, in frames. 0 if not known, as in older files.
+    std::int64_t longestGap = 0;
 };
 
 class AttentionNetImpl;
@@ -83,9 +85,22 @@ torch::Tensor correctionFor(GapModel& model, const ModelInput& input, torch::Dev
 /// A GPU if there is one, otherwise the CPU.
 torch::Device bestDevice();
 
+/// Which gaps the model fills. The rest get its starting fill. It is decided once per gap,
+/// so a fill never switches part-way. By default the model fills every gap.
+struct ModelUse {
+    double minMissing = 1;    ///< Markers missing during the gap, on average, counting its own.
+    std::size_t maxGap = 0;   ///< Longest gap in frames. 0 for any length.
+};
+
+/// Where a model that starts from `blended` does better than `blended` alone: enough markers
+/// missing, and gaps no longer than it was trained on. Other starting fills are weaker, so
+/// models that start from them fill every gap. The limits come from one dataset of 53
+/// markers: see "Rehearsal on public data" in PLAN.md.
+ModelUse defaultUse(const ModelConfig& config);
+
 class ModelFiller : public Filler {
 public:
-    ModelFiller(GapModel model, torch::Device device);
+    ModelFiller(GapModel model, torch::Device device, ModelUse use = {});
     std::string name() const override { return "model"; }
 
 protected:
@@ -94,6 +109,7 @@ protected:
 private:
     mutable GapModel model_;  // Running a LibTorch module is not a const operation.
     torch::Device device_;
+    ModelUse use_;
 };
 
 struct Batch {

@@ -86,6 +86,55 @@ TEST(GapModel, KeepsMeasuredPointsAndSkipsMarkersNeverMeasured) {
     }
 }
 
+TEST(GapModel, LeavesGapsWithFewMarkersMissingToTheStartingFill) {
+    Sequence masked = cleanSequence();
+    const auto hide = [&](std::size_t marker, std::size_t begin, std::size_t end) {
+        for (std::size_t t = begin; t < end; ++t) masked.setMissing(t, marker);
+    };
+    hide(0, 0, masked.frames());  // Never measured, so not counted.
+    hide(1, 20, 40);              // Alone.
+    hide(2, 100, 120);            // 3 missing for the first half and 2 for the second: 2.5 on average.
+    hide(3, 100, 110);            // 3 missing throughout.
+    hide(4, 90, 120);             // 1, then 3, then 2: 2 on average.
+    const GapModel model = smallModel(true);
+    const Sequence start = CombinedFiller().fill(masked), all = ModelFiller(model, torch::kCPU).fill(masked);
+    const Sequence some = ModelFiller(model, torch::kCPU, {.minMissing = 2.5}).fill(masked);
+    for (std::size_t m = 1; m < 5; ++m) {
+        for (const Gap& gap : findGaps(masked, m)) {
+            for (std::size_t t = gap.begin; t < gap.end; ++t) {
+                ASSERT_NE(all.point(t, m).x, start.point(t, m).x);
+                ASSERT_EQ(some.point(t, m).x, (m == 2 || m == 3 ? all : start).point(t, m).x) << "marker " << m;
+            }
+        }
+    }
+    EXPECT_FALSE(some.valid(0, 0));
+}
+
+TEST(GapModel, LeavesLongGapsToTheStartingFill) {
+    Sequence masked = cleanSequence();
+    for (std::size_t t = 100; t < 121; ++t) masked.setMissing(t, 1);  // 21 frames.
+    for (std::size_t t = 200; t < 220; ++t) masked.setMissing(t, 1);  // 20 frames.
+    const GapModel model = smallModel(true);
+    const Sequence start = CombinedFiller().fill(masked), all = ModelFiller(model, torch::kCPU).fill(masked);
+    const Sequence some = ModelFiller(model, torch::kCPU, {.maxGap = 20}).fill(masked);
+    for (std::size_t t = 100; t < 121; ++t) ASSERT_EQ(some.point(t, 1).x, start.point(t, 1).x);
+    for (std::size_t t = 200; t < 220; ++t) {
+        ASSERT_NE(all.point(t, 1).x, start.point(t, 1).x);
+        ASSERT_EQ(some.point(t, 1).x, all.point(t, 1).x);
+    }
+}
+
+TEST(GapModel, DefaultUseDependsOnTheStartingFill) {
+    ModelConfig config;
+    config.longestGap = 60;
+    config.base = Base::combined;
+    EXPECT_EQ(defaultUse(config).minMissing, 1);
+    EXPECT_EQ(defaultUse(config).maxGap, 0u);
+    config.base = Base::blended;
+    EXPECT_EQ(defaultUse(config).minMissing, 5);
+    EXPECT_EQ(defaultUse(config).maxGap, 60u);
+}
+
 GapModel smallAttention(std::int64_t window) {
     torch::manual_seed(1);
     ModelConfig config;
@@ -198,16 +247,18 @@ TEST(GapModel, SaveAndLoadGiveTheSameFill) {
               ModelFiller(loaded, torch::kCPU).fill(masked).points());
 }
 
-TEST(GapModel, RemembersItsMarkersAndFrameRate) {
+TEST(GapModel, RemembersWhatItWasTrainedOn) {
     const Sequence clean = cleanSequence();
     ModelConfig config = smallModel(false)->config();
     config.markerNames = clean.markerNames;
     config.frameRate = clean.frameRate();
+    config.longestGap = 60;
     const std::string path = (std::filesystem::temp_directory_path() / "datafill_names_test.pt").string();
     saveModel(GapModel(config), path);
     const GapModel loaded = loadModel(path);
     std::remove(path.c_str());
     EXPECT_EQ(loaded->config().markerNames, clean.markerNames);
+    EXPECT_EQ(loaded->config().longestGap, 60);
 
     const ModelFiller filler(loaded, torch::kCPU);
     EXPECT_NO_THROW(filler.fill(clean));
@@ -244,6 +295,7 @@ TEST(GapModel, LoadsFilesFromBeforeTheStartingFillWasSaved) {
     const GapModel loaded = loadModel(path);
     std::remove(path.c_str());
     EXPECT_EQ(loaded->config().base, Base::linear);
+    EXPECT_EQ(loaded->config().longestGap, 0);
 }
 
 TEST(Batch, IsReproducibleAndMarksOnlyHiddenPoints) {

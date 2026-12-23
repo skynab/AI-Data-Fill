@@ -196,6 +196,7 @@ void saveModel(const GapModel& model, const std::string& path) {
     for (const std::string& name : c.markerNames) names += name + '\n';
     archive.write("marker_names", c10::IValue(names));
     archive.write("frame_rate", c10::IValue(static_cast<double>(c.frameRate)));
+    archive.write("longest_gap", c10::IValue(c.longestGap));
     torch::serialize::OutputArchive weights;
     model->save(weights);
     archive.write("weights", weights);
@@ -223,12 +224,16 @@ GapModel loadModel(const std::string& path) try {
         config.window = values[5].item<std::int64_t>();
     }
     // Also missing from older files.
-    c10::IValue names, frameRate;
+    c10::IValue names, frameRate, longestGap;
     if (archive.try_read("marker_names", names)) {
         std::istringstream lines(names.toStringRef());
         for (std::string name; std::getline(lines, name);) config.markerNames.push_back(name);
     }
     if (archive.try_read("frame_rate", frameRate)) config.frameRate = static_cast<float>(frameRate.toDouble());
+    if (archive.try_read("longest_gap", longestGap)) {
+        config.longestGap = longestGap.toInt();
+        if (config.longestGap < 0) throw std::runtime_error("the model file has a negative gap length");
+    }
     GapModel model(config);
     torch::serialize::InputArchive weights;
     archive.read("weights", weights);
@@ -280,7 +285,13 @@ torch::Device bestDevice() {
     return torch::kCPU;
 }
 
-ModelFiller::ModelFiller(GapModel model, torch::Device device) : model_(std::move(model)), device_(device) {
+ModelUse defaultUse(const ModelConfig& config) {
+    if (config.base != Base::blended) return {};
+    return {5, static_cast<std::size_t>(config.longestGap)};
+}
+
+ModelFiller::ModelFiller(GapModel model, torch::Device device, ModelUse use)
+    : model_(std::move(model)), device_(device), use_(use) {
     model_->to(device_);
     model_->eval();
 }
@@ -298,14 +309,34 @@ void ModelFiller::predict(const Sequence& input, Sequence& output) const {
         throw std::invalid_argument("the model was trained at " + std::to_string(config.frameRate) +
                                     " frames per second, but the recording has " + std::to_string(input.frameRate()));
     }
-    const ModelInput in = makeModelInput(input, config.base);
-    const torch::Tensor filled = (in.base + correctionFor(model_, in, device_)).contiguous();
-    const float* p = filled.data_ptr<float>();
     const std::size_t frames = input.frames();
+    std::vector<std::vector<Gap>> gaps(input.markers());
+    std::vector<std::size_t> missing(frames, 0);  // Leaves out markers never measured: they are not in the recording.
     for (std::size_t m = 0; m < input.markers(); ++m) {
-        const std::vector<Gap> gaps = findGaps(input, m);
-        if (!gaps.empty() && gaps.front().end - gaps.front().begin == frames) continue;  // Never measured.
-        for (const Gap& gap : gaps) {
+        gaps[m] = findGaps(input, m);
+        if (!gaps[m].empty() && gaps[m].front().end - gaps[m].front().begin == frames) gaps[m].clear();
+        for (const Gap& gap : gaps[m]) {
+            for (std::size_t t = gap.begin; t < gap.end; ++t) ++missing[t];
+        }
+    }
+    const auto needsModel = [&](const Gap& gap) {
+        const std::size_t length = gap.end - gap.begin;
+        if (use_.maxGap > 0 && length > use_.maxGap) return false;
+        std::size_t total = 0;
+        for (std::size_t t = gap.begin; t < gap.end; ++t) total += missing[t];
+        return static_cast<double>(total) >= use_.minMissing * static_cast<double>(length);
+    };
+
+    const ModelInput in = makeModelInput(input, config.base);
+    const float* base = in.base.data_ptr<float>();
+    torch::Tensor corrected;  // Left empty until a gap needs it: running the model is slow.
+    for (std::size_t m = 0; m < input.markers(); ++m) {
+        for (const Gap& gap : gaps[m]) {
+            const float* p = base;
+            if (needsModel(gap)) {
+                if (!corrected.defined()) corrected = (in.base + correctionFor(model_, in, device_)).contiguous();
+                p = corrected.data_ptr<float>();
+            }
             for (std::size_t t = gap.begin; t < gap.end; ++t) {
                 output.setPoint(t, m, {p[m * 3 * frames + t], p[(m * 3 + 1) * frames + t], p[(m * 3 + 2) * frames + t]});
             }

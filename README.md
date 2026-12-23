@@ -48,7 +48,7 @@ cmake --build build
 ./build/datafill_eval --model models/first.pt
 ```
 
-Training uses a GPU if there is one. The model learns a correction to the `combined` fill; `--base linear` starts from linear interpolation instead. The defaults take about 15 minutes on an M1 Pro. `--architecture attention` is far more accurate on synthetic data but takes about an hour and 2.5 GB of GPU memory. `--help` lists the options. For gaps longer than 60 frames use `--method blended`, not a model: see phase 3b in [PLAN.md](PLAN.md).
+Training uses a GPU if there is one. The model learns a correction to the `combined` fill; `--base linear` starts from linear interpolation instead. The defaults take about 15 minutes on an M1 Pro. `--architecture attention` is far more accurate on synthetic data but takes about an hour and 2.5 GB of GPU memory. `--help` lists the options. A model that starts from `blended` leaves gaps longer than it was trained on to `blended`. With the default `combined`, use `--method blended` for gaps over 60 frames instead of the model: see phase 3b in [PLAN.md](PLAN.md).
 
 ## Use recordings from disk
 
@@ -83,6 +83,7 @@ Some files mark points as interpolated, which means gaps were filled before you 
 - `datafill_data` checks every recording, prints a summary, and assigns each subject to training, validation or test in `data/splits.txt`. Subjects already assigned never move. Add `--synthetic 30` to fill a new folder with sample recordings.
 - `datafill_eval` scores the validation split. Keep `--split test` for final results.
 - `datafill_fill` uses the `blended` method if no model is given. It was the most accurate method without training on real recordings: see the rehearsal in [PLAN.md](PLAN.md).
+- A model that starts from `blended` is used only in gaps with 5 or more markers missing on average, and no longer than the gaps it was trained on; the rest get `blended`. `--model-from N` and `--model-up-to N` change the limits; `--model-from 1 --model-up-to 0` uses the model everywhere. Model files made before 23 December 2026 do not say how long their training gaps were, so give `--model-up-to` with those. `datafill_eval` does the same.
 - A model remembers its markers and frame rate, and refuses recordings that differ.
 
 ### Practise on realistic gaps

@@ -341,7 +341,23 @@ Phase 4 was rehearsed on [recordings of children and adolescents](https://zenodo
 
 - **The model is 11-12% better than `blended`, not the 60% or more it managed over `combined` on synthetic data.** As expected, most of that margin was the synthetic motion.
 - **Nearly all of the gain is when 17 or more markers are missing at once.** With 1 to 4 missing it is slightly worse. Whether it is worth using depends on how often that many vanish in real captures, which this dataset cannot say.
-- **Do not use it for gaps longer than it was trained on:** hardly more accurate, and many more jumps.
+- **On its own it is a poor choice for gaps longer than it was trained on:** hardly more accurate, and many more jumps.
+- **The model is now left out where it does not help.** A gap with fewer than 5 markers missing on average gets plain `blended`. The gain is tiny, because the model was only slightly worse there. The 5 was chosen on gap seeds 3 and 4, then scored on seeds 1 and 2, all on the same four people. Any limit from 5 to 17 gave almost the same total. Check it again on the real data.
+
+| Mean mm, seeds 1 / 2 | Model everywhere | With the switch |
+|---|---|---|
+| 1 marker missing | 1.47 / 1.49 | 1.43 / 1.45 |
+| 2-4 missing | 2.10 / 2.01 | 2.07 / 1.99 |
+| All | 5.24 / 4.96 | 5.23 / 4.96 |
+
+- **Gaps longer than the model was trained on now get `blended` too.** That is where nearly all the extra jumps were: inside gaps over 60 frames, not at their edges. It gives up about 60% of the model's small gain on long gaps. Shorter gaps are not affected. The fix that keeps the gain is to train on longer gaps. With gaps up to 300 frames, seeds 1 / 2:
+
+| | Blended | Model, any length | Model up to 60 frames |
+|---|---|---|---|
+| Mean mm | 31.47 / 43.73 | 30.68 / 42.92 | 31.14 / 43.43 |
+| Jumps over 20 mm | 3088 / 2749 | 5035 / 3994 | 3163 / 2741 |
+
+  All with the 5-marker limit. Model files now record the longest gap they were trained on. `models/susu-attention.pt` is older, so it needs `--model-up-to 60`.
 - Validation error was still falling slowly (5.50, 4.98, 4.87 mm at 2000, 4000 and 6000 steps). It was one training run, and four people to score on.
 
 **Problems it found in our tools, all fixed:**

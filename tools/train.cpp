@@ -137,6 +137,7 @@ int run(int argc, char** argv) {
     torch::manual_seed(seed);
     config.markers = static_cast<std::int64_t>(training.front().markers());
     config.markerNames = training.front().markerNames;
+    config.longestGap = static_cast<std::int64_t>(std::min(mask.maxGap, window));
     config.frameRate = training.front().frameRate();
     const torch::Device device = bestDevice();
     GapModel model(config);

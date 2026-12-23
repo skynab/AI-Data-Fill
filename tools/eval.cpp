@@ -2,6 +2,7 @@
 
 #include <cstdio>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -22,6 +23,12 @@ constexpr const char* kUsage =
     "  --method NAME   show one method in detail: hold, linear, cubic, rigid, pca, weighted,\n"
     "                  combined, neighbour, blended or model (default: compare them all)\n"
     "  --model FILE    include a trained model (needs a build with DATAFILL_BUILD_MODEL)\n"
+    "  --model-from N  use the model only in gaps with at least N markers missing on average,\n"
+    "                  and its starting fill in the rest; 1 uses it for every gap (default 5\n"
+    "                  for models that start from blended, otherwise 1)\n"
+    "  --model-up-to N use the model only in gaps of up to N frames, and its starting fill in\n"
+    "                  longer ones; 0 for any length (default the longest it was trained on\n"
+    "                  for models that start from blended, otherwise 0)\n"
     "  --data DIR      score on a dataset instead of synthetic motion\n"
     "  --split NAME    part of the dataset to use: training, validation or test\n"
     "                  (default validation; keep test for final results)\n"
@@ -38,10 +45,14 @@ int run(int argc, char** argv) {
     SyntheticConfig synthetic;
     MaskConfig mask;
     std::string method, modelPath, data, gapsFrom;
+    std::optional<double> modelFrom;
+    std::optional<std::size_t> modelUpTo;
     Split split = Split::validation;
     const bool proceed = parseOptions(argc, argv, kUsage, [&](const std::string& option, const char* value) {
         if (option == "--method") method = value;
         else if (option == "--model") modelPath = value;
+        else if (option == "--model-from") modelFrom = parseReal(option, value);
+        else if (option == "--model-up-to") modelUpTo = parseInteger<std::size_t>(option, value);
         else if (option == "--data") data = value;
         else if (option == "--gaps-from") gapsFrom = value;
         else if (option == "--split") split = parseSplit(value);
@@ -54,12 +65,24 @@ int run(int argc, char** argv) {
         return true;
     });
     if (!proceed) return 0;
+    if ((modelFrom || modelUpTo) && modelPath.empty()) {
+        throw std::invalid_argument("--model-from and --model-up-to need --model");
+    }
     if (synthetic.sequences == 0) throw std::invalid_argument("--sequences must be at least 1");
 
     std::vector<std::unique_ptr<Filler>> fillers = allBaselines();
     if (!modelPath.empty()) {
 #ifdef DATAFILL_WITH_MODEL
-        fillers.push_back(std::make_unique<ModelFiller>(loadModel(modelPath), bestDevice()));
+        GapModel model = loadModel(modelPath);
+        const ModelConfig& config = model->config();
+        if (config.base == Base::blended && config.longestGap == 0 && !modelUpTo) {
+            std::fprintf(stderr, "note: this model does not say how long a gap it was trained on, so it is used for any\n"
+                                 "length; if you know, give --model-up-to\n");
+        }
+        ModelUse use = defaultUse(config);
+        if (modelFrom) use.minMissing = *modelFrom;
+        if (modelUpTo) use.maxGap = *modelUpTo;
+        fillers.push_back(std::make_unique<ModelFiller>(model, bestDevice(), use));
 #else
         throw std::invalid_argument("this build has no model support; configure with -DDATAFILL_BUILD_MODEL=ON");
 #endif
