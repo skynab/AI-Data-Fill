@@ -113,24 +113,40 @@ The reader interface keeps the unknown dataset format out of the rest of the cod
 - **Training stays in C++.** LibTorch on the Mac's GPU takes 0.10-0.15 s per step, which is fast enough for models of this size.
 - **Inputs differ from the first plan.** Positions are relative to the body centre in each frame, not to one origin per window, so the network can run on a whole recording at once. Frame-to-frame movement is a separate input; without it, learning was very slow.
 
-### Phase 3b: Long gaps (next)
+### Phase 3b: Long gaps (goal not met on synthetic data)
 
-The problem is optical motion capture gap filling, with gaps of a few to a few hundred frames. Everything above was built and tested for up to 60. Mean position error in mm with gaps up to 300 frames (`datafill_eval --max-gap 300 --frames 2000 --sequences 10`, seed 1 only; both models were trained on gaps up to 60):
+The problem is optical motion capture gap filling, with gaps of a few to a few hundred frames. Phases 1 to 3 and 5 were built and tested for up to 60.
 
-| Gap length | Cubic | Rigid | PCA | Combined | Convolution | Attention |
+Done so far:
+
+- Two new methods. `neighbour` follows the markers that keep a steady distance; it adapts the idea of distance-weighted PCA (see [Prior work](#prior-work)) rather than copying it. `blended` averages methods by their measured error. `combined` is unchanged, so the older models still match their results.
+- Attention trained from `blended` on gaps up to 300 frames, with a 512-frame window, 6 windows per step and 6000 steps. This was done twice: before and after the jump fix below.
+
+Mean position error in mm on seeds 1 / 2 / 3 with gaps up to 300 frames (`datafill_eval --max-gap 300 --frames 2000 --sequences 10`). "Short" is the phase 5 model, trained on gaps up to 60. "First long" was trained and scored with the old `blended`, which the code no longer contains; "retrained" uses the current one:
+
+| Gap length | Combined | Neighbour | Blended | Short | First long | Retrained |
 |---|---|---|---|---|---|---|
-| 31-60 frames | 44.15 | 61.86 | 62.19 | 30.10 | 25.19 | 12.05 |
-| 61-120 frames | 119.79 | 101.75 | 110.38 | 90.68 | 85.19 | 53.73 |
-| 121+ frames | 290.48 | 138.81 | 162.05 | 198.63 | 196.51 | 170.46 |
+| 1 frame | 1.05 / 0.35 / 0.46 | 1.04 / 0.54 / 0.84 | 0.83 / 0.37 / 0.48 | 0.87 / 0.31 / 0.42 | 1.06 / 0.42 / 0.81 | 0.83 / 0.37 / 0.48 |
+| 2-5 frames | 1.16 / 2.44 / 0.34 | 1.27 / 2.36 / 0.72 | 0.96 / 2.10 / 0.51 | 0.85 / 1.10 / 0.32 | 1.13 / 4.60 / 0.58 | 0.95 / 2.09 / 0.51 |
+| 6-15 frames | 1.71 / 2.34 / 3.26 | 4.50 / 5.86 / 4.94 | 1.73 / 2.20 / 2.30 | 0.71 / 1.04 / 0.94 | 1.30 / 1.85 / 2.57 | 1.72 / 2.15 / 2.30 |
+| 16-30 frames | 3.48 / 2.67 / 5.09 | 19.89 / 15.44 / 10.15 | 3.21 / 2.51 / 4.87 | 0.83 / 1.00 / 1.63 | 1.95 / 1.90 / 3.68 | 2.93 / 2.24 / 4.87 |
+| 31-60 frames | 30.10 / 21.46 / 15.66 | 52.18 / 49.32 / 35.94 | 21.39 / 19.37 / 13.94 | 12.05 / 6.44 / 3.48 | 11.34 / 10.30 / 7.06 | 17.62 / 15.98 / 10.92 |
+| 61-120 frames | 90.68 / 83.81 / 76.21 | 93.60 / 29.00 / 99.38 | 70.37 / 27.72 / 69.96 | 53.73 / 54.24 / 42.19 | 35.06 / 26.76 / 35.52 | 43.82 / 27.63 / 46.99 |
+| 121+ frames | 198.63 / 193.47 / 178.29 | 126.91 / 80.97 / 49.18 | 108.46 / 72.88 / 43.89 | 170.46 / 163.53 / 157.37 | 77.84 / 57.10 / 41.09 | 77.57 / 61.28 / 39.93 |
+| All gaps | 131.79 / 136.85 / 117.63 | 97.95 / 62.66 / 61.14 | 77.75 / 52.63 / 46.57 | 105.47 / 112.16 / 94.60 | 51.54 / 41.28 / 33.35 | 54.33 / 44.75 / 36.86 |
+| Jumps over 20 mm | 259 / 120 / 102 | 70 / 61 / 71 | 11 / 32 / 18 | 2096 / 2362 / 1080 | 494 / 367 / 264 | 102 / 31 / 45 |
 
-- **Combined is the wrong bar for long gaps.** It falls back to cubic when helpers are not visible for the whole gap, and cubic drifts badly. With one marker missing it is 50.9 mm off; plain rigid is 7.3.
-- **The models inherit that,** because they correct combined. Their 192-frame window is also shorter than the longest gaps, so a window can hold no measured point for a marker.
+With gaps up to 60 frames (the default evaluation), all gaps together:
 
-Steps:
+| | Combined | Neighbour | Blended | Short | First long | Retrained |
+|---|---|---|---|---|---|---|
+| Mean error, mm | 15.48 / 14.99 / 12.17 | 25.55 / 23.68 / 17.21 | 11.70 / 10.23 / 8.15 | 5.35 / 5.37 / 3.80 | 7.51 / 7.58 / 5.68 | 10.82 / 9.28 / 7.69 |
+| Jumps over 20 mm | 397 / 339 / 190 | 114 / 103 / 95 | 34 / 23 / 16 | 276 / 262 / 99 | 336 / 508 / 192 | 44 / 29 / 21 |
 
-1. Add distance-weighted PCA (see [Prior work](#prior-work)) as a baseline.
-2. Fix how combined chooses on long gaps, using rigid or weighted PCA where helpers come and go. This changes the models' starting fill, so both must be retrained and the old model files stop matching their results.
-3. Train attention on gaps up to 300 frames with a window longer than the gap. Check memory first: 192 frames already needs 2.5 GB at batch 16.
+- **The retrained model only helps when 17 or more markers are missing at once** (up to 300 frames: 123.41 / 96.91 / 85.73 down to 80.58 / 78.25 / 62.49). With fewer missing it leaves `blended` almost unchanged. Total dropouts are also where synthetic motion flatters a model most (see phase 5), so expect little of this gain on real data.
+- **It learned less than the first long model:** 52 mm against 45 on the same validation recordings, with the same settings. There is one run of each, so this could be chance rather than the new starting fill.
+- **No single model is best at every length.** Short leads from 2 to 30 frames but fails beyond 120 and jumps far more than `blended`.
+- **For now, use `blended` for long gaps.** Train again on real recordings before tuning further on synthetic ones.
 
 **Jumps, fixed in `neighbour` and `blended`.** Both could move a marker hundreds of millimetres in one frame, mid-gap. The viewer showed it; mean error hid it. `datafill_eval` now counts jumps: frames where the error's step changes by more than 20 mm. `blended` before and after, on seeds 1 / 2 / 3, which were not used for tuning:
 
@@ -145,9 +161,9 @@ There were three causes:
 - **The body's facing flipping.** All markers counted the same when fitting the body, so swinging arms blurred the average pose until the way it faced could spin round in one frame. Markers now count by how well they keep their place, so the trunk decides.
 - **Weights changing in steps** when averaging methods in `blended`. They now change smoothly.
 
-What is left is mostly corners at total dropouts, as linear interpolation has. The 177 mm case happens when the helpers lie almost in a line, which leaves their twist undetermined. `rigid` and `pca` still jump, and `combined` can where it uses them. They stay as they are, as plain reference methods. Models trained from `blended` before this change no longer match it and need retraining.
+What is left is mostly corners at total dropouts, as linear interpolation has. The 177 mm case happens when the helpers lie almost in a line, which leaves their twist undetermined. `rigid` and `pca` still jump, and `combined` can where it uses them. They stay as they are, as plain reference methods. Models trained from `blended` before this change no longer match it, so do not use them with the current code.
 
-**Done when:** the best model beats every baseline in every gap-length row up to 300 frames, on seeds 1 to 3.
+**Done when:** the best model beats every baseline in every gap-length row up to 300 frames, on seeds 1 to 3. **Not met:** the retrained model ties or narrowly loses in some rows up to 30 frames, such as 2-5 frames on seed 3 (0.51 against 0.34 for combined).
 
 ### Phase 4: Real data
 
