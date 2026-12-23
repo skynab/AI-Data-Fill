@@ -45,9 +45,9 @@ void append(std::vector<double>& to, const std::vector<double>& from) { to.inser
 
 std::string formatRow(const std::string& label, const Errors& e) {
     char line[256];
-    std::snprintf(line, sizeof line, "%-20s %9zu %8zu %9.2f %9.2f %9.2f %9.1f %10.0f %9.2f %9.2f\n", label.c_str(),
+    std::snprintf(line, sizeof line, "%-20s %9zu %8zu %9.2f %9.2f %9.2f %9.1f %10.0f %9.2f %9.2f %6zu %7.1f\n", label.c_str(),
                   e.hidden, e.unfilled, mean(e.position), percentile(e.position, 0.5), percentile(e.position, 0.95),
-                  mean(e.velocity), mean(e.acceleration), mean(e.edgeJump), mean(e.segment));
+                  mean(e.velocity), mean(e.acceleration), mean(e.edgeJump), mean(e.segment), e.jumps, e.worstJump);
     return line;
 }
 
@@ -56,6 +56,8 @@ std::string formatRow(const std::string& label, const Errors& e) {
 void Errors::append(const Errors& other) {
     hidden += other.hidden;
     unfilled += other.unfilled;
+    jumps += other.jumps;
+    worstJump = std::max(worstJump, other.worstJump);
     datafill::append(position, other.position);
     datafill::append(velocity, other.velocity);
     datafill::append(acceleration, other.acceleration);
@@ -125,7 +127,10 @@ void score(const Sequence& truth, const Sequence& masked, const Sequence& filled
             for (std::size_t t = std::max<std::size_t>(begin, 2) - 1; t <= end && t + 1 < frames; ++t) {
                 if (!known(t - 1) || !known(t) || !known(t + 1)) continue;
                 const Vec3 second = error(t + 1) - error(t) * 2 + error(t - 1);
-                at(t).acceleration.push_back(length(second) * rate * rate);
+                const double change = length(second);
+                at(t).acceleration.push_back(change * rate * rate);
+                at(t).jumps += change > kJumpMm;
+                at(t).worstJump = std::max(at(t).worstJump, change);
             }
 
             Errors gap;
@@ -175,11 +180,11 @@ std::string formatReport(const Report& report) {
     std::snprintf(line, sizeof line, "Method: %s\nFill time: %.2f us per frame over %zu frames\n\n",
                   report.method.c_str(), report.fillSeconds * 1e6 / static_cast<double>(report.frames), report.frames);
     std::string text = line;
-    std::snprintf(line, sizeof line, "%-20s %9s %8s %9s %9s %9s %9s %10s %9s %9s\n", "", "hidden", "unfilled",
-                  "pos mean", "pos med", "pos p95", "velocity", "accel", "edge", "segment");
+    std::snprintf(line, sizeof line, "%-20s %9s %8s %9s %9s %9s %9s %10s %9s %9s %6s %7s\n", "", "hidden", "unfilled",
+                  "pos mean", "pos med", "pos p95", "velocity", "accel", "edge", "segment", "jumps", "worst");
     text += line;
-    std::snprintf(line, sizeof line, "%-20s %9s %8s %9s %9s %9s %9s %10s %9s %9s\n", "", "points", "points", "mm", "mm",
-                  "mm", "mm/s", "mm/s^2", "mm", "mm");
+    std::snprintf(line, sizeof line, "%-20s %9s %8s %9s %9s %9s %9s %10s %9s %9s %6s %7s\n", "", "points", "points", "mm", "mm",
+                  "mm", "mm/s", "mm/s^2", "mm", "mm", ">20mm", "mm");
     text += line;
     text += formatRow("all gaps", report.overall);
 
@@ -226,6 +231,8 @@ std::string formatComparison(const std::vector<Report>& reports) {
     addRow("velocity mean, mm/s", [](const Report& r) { return mean(r.overall.velocity); }, 1);
     addRow("accel mean, mm/s^2", [](const Report& r) { return mean(r.overall.acceleration); }, 0);
     addRow("edge jump mean, mm", [](const Report& r) { return mean(r.overall.edgeJump); }, 2);
+    addRow("jumps over 20 mm", [](const Report& r) { return r.overall.jumps; }, 0);
+    addRow("worst jump, mm", [](const Report& r) { return r.overall.worstJump; }, 1);
     addRow("segment mean, mm", [](const Report& r) { return mean(r.overall.segment); }, 2);
     addRow("unfilled points", [](const Report& r) { return r.overall.unfilled; }, 0);
     addRow("fill time, us per frame",

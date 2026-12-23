@@ -67,9 +67,11 @@ Share of filled gaps flagged, by the largest true error in the gap. Synthetic se
 
 | Largest error | `blended` | `combined` |
 |---|---|---|
-| Under 5 mm (false alarms) | 1.3% | 0.2% |
-| Over 60 mm, a nearby marker visible for most of the gap | 99% | 79% |
-| Over 60 mm, no nearby marker for most of it | 68% | 10% |
+| Under 5 mm (false alarms) | 0.1% | 0.2% |
+| Over 60 mm, a nearby marker visible for most of the gap | 81% | 79% |
+| Over 60 mm, no nearby marker for most of it | 30% | 10% |
+
+Before its jumps were fixed, `blended` was caught 99% and 68% of the time: smoother fills are harder to catch.
 
 **No flag does not mean the fill is right.** A smooth fill with no nearby marker visible gives the checks nothing to go on, which is why those gaps are listed straight after the flagged ones.
 
@@ -92,7 +94,7 @@ Share of filled gaps flagged, by the largest true error in the gap. Synthetic se
 
 **Done when:** a set of deliberately damaged fills (a jump, a spike, a drift) is flagged and ranked above the good ones.
 
-**Checked:** in the tests, all three rank above every good fill. In a demo with the same faults added to a real `blended` fill, all three were flagged, and so was every fill more than 40 mm off.
+**Checked:** in the tests, all three rank above every good fill. In a demo with the same faults added to a `blended` fill, from before its jumps were fixed, all three were flagged, and so was every fill more than 40 mm off.
 
 ### V3: Compare methods, if useful
 

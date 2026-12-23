@@ -30,38 +30,85 @@ struct Body {
     bool known = false;                                      ///< Enough markers were visible.
 };
 
-/// Fits every frame to the average pose. Interpolated markers count for little.
-std::vector<Body> fitBodies(const Sequence& input, const Sequence& linear, const std::vector<std::size_t>& markers) {
-    constexpr double kInterpolatedWeight = 0.02;
-    constexpr std::size_t kMinVisible = 4;
-    const auto count = static_cast<Eigen::Index>(markers.size());
-    std::vector<Body> bodies(input.frames());
-    Points pose(3, count), reference = Points::Zero(3, count);
-    Eigen::VectorXd weights(count);
-    for (int pass = 0; pass < 3; ++pass) {  // First pass: take frame 0 as the average pose.
-        Points sum = Points::Zero(3, count);
-        const std::size_t frames = pass == 0 ? 1 : input.frames();
-        for (std::size_t t = 0; t < frames; ++t) {
-            std::size_t visible = 0;
-            for (Eigen::Index i = 0; i < count; ++i) {
-                const std::size_t m = markers[static_cast<std::size_t>(i)];
-                pose.col(i) = toEigen(linear.point(t, m));
-                weights[i] = input.valid(t, m) ? 1 : kInterpolatedWeight;
-                visible += input.valid(t, m);
+/// Fits the body in each frame to its average pose. Markers count by how well they keep
+/// their place in it, so the trunk decides. Counting them all the same lets swinging arms
+/// turn the whole body, or leave the way it faces so uncertain that it spins round.
+/// Interpolated markers count for little.
+class BodyFit {
+public:
+    BodyFit(const Sequence& input, const Sequence& linear, const std::vector<std::size_t>& markers)
+        : input_(input), linear_(linear), markers_(markers), bodies_(input.frames()),
+          steadiness_(Eigen::VectorXd::Ones(static_cast<Eigen::Index>(markers.size()))) {
+        if (markers.empty()) return;
+        const auto count = static_cast<Eigen::Index>(markers.size());
+        Points pose;
+        for (int pass = 0; pass < 3; ++pass) {  // First pass: take frame 0 as the average pose.
+            Points sum = Points::Zero(3, count);
+            Eigen::VectorXd squares = Eigen::VectorXd::Zero(count);
+            const std::size_t frames = pass == 0 ? 1 : input.frames();
+            for (std::size_t t = 0; t < frames; ++t) {
+                bodies_[t] = fit(t, t, pose);
+                const Points turned = bodies_[t].rotation * pose;
+                sum += turned;
+                squares += turned.colwise().squaredNorm().transpose();
             }
-            Body& body = bodies[t];
-            body.known = visible >= kMinVisible;
-            body.centre = pose * weights / weights.sum();
-            pose.colwise() -= body.centre;
-            if (pass > 0) body.rotation = bestRotation(pose * weights.asDiagonal() * reference.transpose(), 1);
-            sum += body.rotation * pose;
+            reference_ = sum / static_cast<double>(frames);
+            if (pass > 0) {
+                const Eigen::VectorXd variance =
+                    squares / static_cast<double>(frames) - reference_.colwise().squaredNorm().transpose();
+                steadiness_ = (variance.array().max(0) + kSteadyMm * kSteadyMm).inverse();
+                steadiness_ /= steadiness_.maxCoeff();
+            }
+            // Keep the weighted centre of the reference meaningful for the next pass.
+            reference_.colwise() -= Eigen::Vector3d(reference_ * steadiness_ / steadiness_.sum());
         }
-        reference = sum / static_cast<double>(frames);
-        // Keep the weighted centre of the reference meaningful for the next pass.
-        reference.colwise() -= Eigen::Vector3d(reference.rowwise().mean());
     }
-    return bodies;
-}
+
+    const Body& at(std::size_t t) const { return bodies_[t]; }
+
+    /// The body at `t`, trusting only markers that are also visible at `other`. A marker that
+    /// appears or vanishes shifts the fit, which would look like movement between the two.
+    Body shared(std::size_t t, std::size_t other) const {
+        for (const std::size_t m : markers_) {
+            if (input_.valid(t, m) == input_.valid(other, m)) continue;
+            Points pose;
+            return fit(t, other, pose);
+        }
+        return bodies_[t];
+    }
+
+private:
+    const Sequence& input_;
+    const Sequence& linear_;
+    const std::vector<std::size_t>& markers_;
+    static constexpr double kSteadyMm = 20;  ///< Keeps one marker from deciding alone.
+    std::vector<Body> bodies_;
+    Eigen::VectorXd steadiness_;  ///< Weight of each marker, at most 1.
+    Points reference_;  ///< Empty during the first pass.
+
+    /// Leaves `pose` holding the markers relative to the body's centre.
+    Body fit(std::size_t t, std::size_t other, Points& pose) const {
+        constexpr double kInterpolatedWeight = 0.02;
+        constexpr std::size_t kMinVisible = 4;
+        const auto count = static_cast<Eigen::Index>(markers_.size());
+        pose.resize(3, count);
+        Eigen::VectorXd weights(count);
+        std::size_t visible = 0;
+        for (Eigen::Index i = 0; i < count; ++i) {
+            const std::size_t m = markers_[static_cast<std::size_t>(i)];
+            const bool valid = input_.valid(t, m) && input_.valid(other, m);
+            pose.col(i) = toEigen(linear_.point(t, m));
+            weights[i] = steadiness_[i] * (valid ? 1 : kInterpolatedWeight);
+            visible += valid;
+        }
+        Body body;
+        body.known = visible >= kMinVisible;
+        body.centre = pose * weights / weights.sum();
+        pose.colwise() -= body.centre;
+        if (reference_.size() > 0) body.rotation = bestRotation(pose * weights.asDiagonal() * reference_.transpose(), 1e-3);
+        return body;
+    }
+};
 
 struct Helper {
     std::size_t marker;
@@ -77,7 +124,7 @@ struct Predictor {
     Eigen::VectorXd helperMean;
     Eigen::MatrixXd slope;     ///< 3 by 3 * helpers. Empty if the average alone predicts better.
     double error = kUnknown;
-    double drift = kUnknown;   ///< How fast the error changes, mm per frame.
+    double keeps = 0.9;        ///< Share of the miss still there one frame later.
 };
 
 /// Moves points from the body's frame to one that follows the helpers.
@@ -93,7 +140,7 @@ class NeighbourModel {
 public:
     explicit NeighbourModel(const Sequence& input)
         : input_(input), linear_(LinearFiller().fill(input)), markers_(measuredMarkers()),
-          bodies_(fitBodies(input, linear_, markers_)) {}
+          bodies_(input, linear_, markers_) {}
 
     Estimate fill() const {
         Estimate result{Sequence(input_.frames(), input_.markers(), input_.frameRate()),
@@ -103,16 +150,18 @@ public:
             if (gaps.empty()) continue;
             const std::vector<Helper> helpers = findHelpers(m);
             std::map<std::vector<std::size_t>, Predictor> learned;  // By helpers, as places in the list.
-            const auto predictorAt = [&](std::size_t t) -> const Predictor& {
+            // The best helpers visible in both frames.
+            const auto predictorFor = [&](std::size_t t, std::size_t other) -> const Predictor& {
                 std::vector<std::size_t> visible;
                 for (std::size_t i = 0; i < helpers.size() && visible.size() < kMaxHelpers; ++i) {
-                    if (input_.valid(t, helpers[i].marker)) visible.push_back(i);
+                    if (input_.valid(t, helpers[i].marker) && input_.valid(other, helpers[i].marker)) visible.push_back(i);
                 }
                 const auto found = learned.find(visible);
                 if (found != learned.end()) return found->second;
                 return learned.emplace(visible, learn(m, helpers, visible)).first->second;
             };
-            for (const Gap& gap : gaps) fillGap(m, gap, predictorAt, result);
+            const double wander = wanderOf(m), reach = reachOf(m);
+            for (const Gap& gap : gaps) fillGap(m, gap, predictorFor, wander, reach, result);
         }
         return result;
     }
@@ -125,7 +174,7 @@ private:
     const Sequence& input_;
     Sequence linear_;
     std::vector<std::size_t> markers_;  ///< Those measured at least once.
-    std::vector<Body> bodies_;
+    BodyFit bodies_;
 
     std::vector<std::size_t> measuredMarkers() const {
         std::vector<std::size_t> markers;
@@ -135,8 +184,33 @@ private:
         return markers;
     }
 
-    Eigen::Vector3d inBody(std::size_t t, std::size_t m) const {
-        return bodies_[t].rotation * (toEigen(input_.point(t, m)) - bodies_[t].centre);
+    Eigen::Vector3d inBody(const Body& body, std::size_t t, std::size_t m) const {
+        return body.rotation * (toEigen(linear_.point(t, m)) - body.centre);  // As measured, where it was.
+    }
+
+    /// How far a marker can plausibly move in one frame, from the most it did while measured.
+    double reachOf(std::size_t m) const {
+        double most = 0;
+        std::size_t count = 0;
+        for (std::size_t t = 1; t < input_.frames(); ++t) {
+            if (!input_.valid(t - 1, m) || !input_.valid(t, m)) continue;
+            most = std::max<double>(most, length(input_.point(t, m) - input_.point(t - 1, m)));
+            ++count;
+        }
+        return count >= 30 ? 1.5 * most + 1 : kUnknown;
+    }
+
+    /// Mean squared distance a marker moves, per frame, when all that is known is where it was.
+    double wanderOf(std::size_t m) const {
+        constexpr std::size_t kLag = 16;
+        double sum = 0, count = 0;
+        for (std::size_t t = 0; t + kLag < input_.frames(); t += 3) {
+            if (!input_.valid(t, m) || !input_.valid(t + kLag, m)) continue;
+            const double d = length(input_.point(t + kLag, m) - input_.point(t, m));
+            sum += d * d;
+            ++count;
+        }
+        return count > 0 ? sum / (count * kLag) + kNoiseMm * kNoiseMm : 1000;
     }
 
     /// Markers whose distance to `marker` varies least, best first.
@@ -158,9 +232,9 @@ private:
         return helpers;
     }
 
-    Points helperPoints(const Predictor& p, std::size_t t) const {
+    Points helperPoints(const Predictor& p, const Body& body, std::size_t t) const {
         Points points(3, static_cast<Eigen::Index>(p.helpers.size()));
-        for (std::size_t i = 0; i < p.helpers.size(); ++i) points.col(static_cast<Eigen::Index>(i)) = inBody(t, p.helpers[i].marker);
+        for (std::size_t i = 0; i < p.helpers.size(); ++i) points.col(static_cast<Eigen::Index>(i)) = inBody(body, t, p.helpers[i].marker);
         return points;
     }
 
@@ -186,7 +260,7 @@ private:
         for (;; p.helpers.pop_back()) {  // Drop the least rigid helper until there is enough to learn from.
             examples.clear();
             for (std::size_t t = 0; t < input_.frames(); ++t) {
-                if (input_.valid(t, marker) && (bodies_[t].known || !p.helpers.empty()) &&
+                if (input_.valid(t, marker) && (bodies_.at(t).known || !p.helpers.empty()) &&
                     std::all_of(p.helpers.begin(), p.helpers.end(), [&](const Helper& h) { return input_.valid(t, h.marker); })) {
                     examples.push_back(t);
                 }
@@ -210,7 +284,7 @@ private:
         if (helperCount > 0) p.weights /= p.weights.sum();
 
         std::vector<Points> points;
-        for (const std::size_t t : examples) points.push_back(helperPoints(p, t));
+        for (const std::size_t t : examples) points.push_back(helperPoints(p, bodies_.at(t), t));
         p.reference = Points::Zero(3, helperCount);
         if (helperCount > 0) {
             p.reference = points[points.size() / 2];
@@ -229,7 +303,7 @@ private:
         for (Eigen::Index r = 0; r < rows; ++r) {
             const Points& q = points[static_cast<std::size_t>(r)];
             const Local local = align(p, q);
-            y.row(r) = local.apply(inBody(examples[static_cast<std::size_t>(r)], marker)).transpose();
+            y.row(r) = local.apply(inBody(bodies_.at(examples[static_cast<std::size_t>(r)]), examples[static_cast<std::size_t>(r)], marker)).transpose();
             const Points moved = (local.rotation * (q.colwise() - local.from)).colwise() + local.to;
             x.row(r) = moved.reshaped().transpose();
         }
@@ -259,15 +333,19 @@ private:
             ? Eigen::MatrixXd(((x.rowwise() - p.helperMean.transpose()) * p.slope.transpose()).rowwise() + p.mean.transpose())
             : Eigen::MatrixXd(p.mean.transpose().replicate(rows, 1));
         const Eigen::MatrixXd misses = y - fitted;
-        double change = 0, time = 0;
+        if (rows >= static_cast<Eigen::Index>(kMinExamples)) p.error = std::hypot(std::sqrt(squares / static_cast<double>(rows)), kNoiseMm);
+        double change = 0, lags = 0, count = 0;
         for (Eigen::Index r = 1; r < rows; ++r) {
             const auto lag = static_cast<double>(examples[static_cast<std::size_t>(r)] - examples[static_cast<std::size_t>(r - 1)]);
             if (lag > 24) continue;
             change += (misses.row(r) - misses.row(r - 1)).squaredNorm();
-            time += lag * lag;
+            lags += lag;
+            ++count;
         }
-        if (time > 0) p.drift = std::sqrt(change / time);
-        if (rows >= static_cast<Eigen::Index>(kMinExamples)) p.error = std::sqrt(squares / static_cast<double>(rows));
+        if (count > 0 && std::isfinite(p.error)) {
+            const double kept = 1 - change / count / (2 * p.error * p.error);
+            p.keeps = std::clamp(std::pow(std::max(kept, 1e-6), count / lags), 0.5, 0.9999);
+        }
         return p;
     }
 
@@ -279,59 +357,122 @@ private:
         return square.llt().solve(a.transpose() * b).transpose();
     }
 
-    /// The marker as predicted in the helpers' frame, and that frame.
-    std::pair<Eigen::Vector3d, Local> predictLocal(const Predictor& p, std::size_t t) const {
-        const Points points = helperPoints(p, t);
+    /// Where the marker should be, and how the frame that follows its helpers is turned.
+    struct Prediction {
+        Eigen::Vector3d position = Eigen::Vector3d::Zero();
+        Eigen::Matrix3d toWorld = Eigen::Matrix3d::Identity();
+    };
+
+    Prediction predict(const Predictor& p, const Body& body, std::size_t t) const {
+        const Points points = helperPoints(p, body, t);
         const Local local = align(p, points);
         Eigen::Vector3d value = p.mean;
         if (p.slope.size() > 0) {
             const Points moved = (local.rotation * (points.colwise() - local.from)).colwise() + local.to;
             value += p.slope * (moved.reshaped() - p.helperMean);
         }
-        return {value, local};
+        return {body.rotation.transpose() * local.undo(value) + body.centre, (local.rotation * body.rotation).transpose()};
     }
 
-    template <typename PredictorAt>
-    void fillGap(std::size_t m, const Gap& gap, const PredictorAt& predictorAt, Estimate& result) const {
-        // How far a predictor misses the measured point on each side of the gap. Blending that
-        // miss across the gap makes the fill meet both points, and follows slow drift. It must
-        // be the same predictor as in the gap: a miss measured with other helpers says little.
-        struct Misses {
-            std::optional<Eigen::Vector3d> before, after;
-        };
-        std::map<const Predictor*, Misses> known;
-        const auto missAt = [&](const Predictor& p, std::size_t t) -> std::optional<Eigen::Vector3d> {
-            const bool visible = std::all_of(p.helpers.begin(), p.helpers.end(),
-                                             [&](const Helper& h) { return input_.valid(t, h.marker); });
-            if (!visible || (p.helpers.empty() && !bodies_[t].known)) return std::nullopt;
-            const auto [value, local] = predictLocal(p, t);
-            return local.apply(inBody(t, m)) - value;
-        };
-        for (std::size_t t = gap.begin; t < gap.end; ++t) {
-            const Predictor& p = predictorAt(t);
-            if (!std::isfinite(p.error) || (p.helpers.empty() && !bodies_[t].known)) continue;
-            auto found = known.find(&p);
-            if (found == known.end()) {
-                Misses misses;
-                if (gap.begin > 0) misses.before = missAt(p, gap.begin - 1);
-                if (gap.end < input_.frames()) misses.after = missAt(p, gap.end);
-                found = known.emplace(&p, misses).first;
-            }
-            const auto& [before, after] = found->second;
-            auto [value, local] = predictLocal(p, t);
-            const std::size_t sinceBefore = t + 1 - gap.begin, untilAfter = gap.end - t;
-            const double u = static_cast<double>(sinceBefore) / static_cast<double>(sinceBefore + untilAfter);
-            if (before && after) value += *before * (1 - u) + *after * u;
-            else if (before) value += *before;
-            else if (after) value += *after;
-            result.fill.setPoint(t, m, fromEigen(bodies_[t].rotation.transpose() * local.undo(value) + bodies_[t].centre));
+    /// How the marker gets from one frame to the next: it moves as predicted, keeping most of
+    /// the last frame's miss, plus something unknown.
+    struct Step {
+        Prediction from, to;
+        double keeps = 1;
+        double variance = 0;  ///< mm^2
+    };
 
-            double distance = kUnknown;  // To the nearest measured point that corrects this one.
-            if (before) distance = static_cast<double>(sinceBefore);
-            if (after) distance = std::min(distance, static_cast<double>(untilAfter));
-            double error = p.error;
-            if (std::isfinite(distance) && std::isfinite(p.drift)) error = std::min(error, p.drift * distance);
-            result.error[t * input_.markers() + m] = std::hypot(error, kNoiseMm);
+    /// A position with its uncertainty.
+    struct Belief {
+        Eigen::Vector3d mean = Eigen::Vector3d::Zero();
+        double variance = kUnknown;
+    };
+
+    /// Walks through the gap from the measured point on each side, and combines the two by how
+    /// certain they are. Each step uses only helpers visible in both of its frames, so one
+    /// that appears or vanishes changes how certain the fill is but never makes it jump.
+    template <typename PredictorFor>
+    void fillGap(std::size_t m, const Gap& gap, const PredictorFor& predictorFor, double wander, double reach,
+                 Estimate& result) const {
+        const std::size_t count = gap.end - gap.begin;
+        const auto usable = [](const Predictor& p, const Body& body) {
+            return std::isfinite(p.error) && (body.known || !p.helpers.empty());
+        };
+        const auto alone = [&](std::size_t t) -> Belief {  // Without knowing where it was.
+            const Predictor& p = predictorFor(t, t);
+            if (!usable(p, bodies_.at(t))) return {};
+            return {predict(p, bodies_.at(t), t).position, p.error * p.error};
+        };
+        // The best helpers visible on both sides of the dropout around the step to `t`, or on
+        // the one side there is.
+        std::size_t dropoutBegin = 0, dropoutEnd = 0;  // Last frame before and first one after.
+        const auto acrossDropout = [&](std::size_t t) -> const Predictor& {
+            const auto seen = [&](std::size_t f) { return usable(predictorFor(f, f), bodies_.at(f)); };
+            if (t <= dropoutBegin || t > dropoutEnd) {
+                dropoutBegin = t - 1;
+                dropoutEnd = t;
+                while (dropoutBegin > 0 && !seen(dropoutBegin)) --dropoutBegin;
+                while (dropoutEnd + 1 < input_.frames() && !seen(dropoutEnd)) ++dropoutEnd;
+                if (!seen(dropoutBegin)) dropoutBegin = dropoutEnd;
+                if (!seen(dropoutEnd)) dropoutEnd = dropoutBegin;
+            }
+            return predictorFor(dropoutBegin, dropoutEnd);
+        };
+        const auto stepTo = [&](std::size_t t) -> Step {
+            const Body from = bodies_.shared(t - 1, t), to = bodies_.shared(t, t - 1);
+            // Helpers almost in a line leave their twist around it undetermined, and the fitted
+            // rotation can flip between frames. The marker did not really move that far.
+            // Move it with the whole body instead, but no less certainly than usual: the solution
+            // would put all of the disagreement between the two sides into an uncertain step.
+            const Prediction bodyFrom{from.centre, from.rotation.transpose()}, bodyTo{to.centre, to.rotation.transpose()};
+            const auto orBody = [&](const Step& s) -> Step {
+                if ((s.to.position - s.from.position).norm() <= reach) return s;
+                return {bodyFrom, bodyTo, 1, s.variance};
+            };
+            const Predictor& p = predictorFor(t - 1, t);
+            if (usable(p, from) && usable(p, to)) {
+                return orBody({predict(p, from, t - 1), predict(p, to, t), p.keeps, p.error * p.error * (1 - p.keeps * p.keeps)});
+            }
+            // Too few markers are visible. Follow the helpers as interpolated across the dropout:
+            // standing still would stop the marker dead for a moment.
+            const Predictor& blind = acrossDropout(t);
+            if (!usable(blind, from) || !usable(blind, to)) return {bodyFrom, bodyTo, 1, wander};
+            // Interpolated helpers are nearly exact over a few frames, and little use over many.
+            const double part = dropoutEnd > dropoutBegin ? static_cast<double>(dropoutEnd - dropoutBegin) / 32 : 1;
+            return orBody({predict(blind, from, t - 1), predict(blind, to, t), 1, wander * std::min(1.0, part * part)});
+        };
+
+        std::vector<Belief> forward(count);
+        std::vector<Step> steps(count + 1);  // steps[i] leads to frame gap.begin + i.
+        Belief now;
+        if (gap.begin > 0) now = {toEigen(input_.point(gap.begin - 1, m)), 0};
+        for (std::size_t i = 0; i < count; ++i) {
+            const std::size_t t = gap.begin + i;
+            if (t > 0) steps[i] = stepTo(t);
+            if (std::isfinite(now.variance)) {
+                const Step& s = steps[i];
+                now.mean = s.to.position + s.keeps * (s.to.toWorld * (s.from.toWorld.transpose() * (now.mean - s.from.position)));
+                now.variance = s.keeps * s.keeps * now.variance + s.variance;
+            } else {
+                now = alone(t);
+            }
+            forward[i] = now;
+        }
+        now = {};
+        if (gap.end < input_.frames()) {
+            now = {toEigen(input_.point(gap.end, m)), 0};
+            steps[count] = stepTo(gap.end);
+        }
+        for (std::size_t i = count; i-- > 0;) {
+            if (std::isfinite(now.variance)) {
+                const Step& s = steps[i + 1];
+                now.mean = s.from.position + s.from.toWorld * (s.to.toWorld.transpose() * (now.mean - s.to.position)) / s.keeps;
+                now.variance = (now.variance + s.variance) / (s.keeps * s.keeps);
+            }
+            const double a = 1 / forward[i].variance, b = 1 / now.variance;  // 0 where nothing is known.
+            if (a + b <= 0) continue;
+            result.fill.setPoint(gap.begin + i, m, fromEigen((a * forward[i].mean + b * now.mean) / (a + b)));
+            result.error[(gap.begin + i) * input_.markers() + m] = std::hypot(std::sqrt(1 / (a + b)), kNoiseMm);
         }
     }
 };
@@ -364,14 +505,25 @@ public:
     std::array<double, 2> inside(std::size_t marker, const Gap& gap, std::size_t t) const {
         if (profiles_.empty()) return {kUnknown, kUnknown};
         const std::size_t span = gap.end - gap.begin;
+        // Between bins, interpolate: a step in the weights would be a jump in the fill.
+        const std::size_t edge = std::min(t - gap.begin, gap.end - 1 - t), half = (span + 1) / 2;
         const std::size_t bin = binOf(t - gap.begin, span);
+        std::size_t below = bin, above = bin;
+        double part = 0;
+        if (half > kBins) {
+            const double place = std::clamp(static_cast<double>(edge * kBins) / static_cast<double>(half) - 0.5, 0.0, kBins - 1.0);
+            below = static_cast<std::size_t>(place);
+            above = std::min(below + 1, kBins - 1);
+            part = place - static_cast<double>(below);
+        }
         std::size_t i = 0;
         while (i + 1 < profiles_.size() && profiles_[i].span < span) ++i;
         const Profile &high = profiles_[i], &low = profiles_[i > 0 ? i - 1 : 0];
         std::array<double, 2> errors{};
         for (std::size_t k = 0; k < 2; ++k) {
             // Interpolate between measured lengths, or extend the trend beyond the longest.
-            const double a = low.error[k][bin], b = high.error[k][bin];
+            const double a = std::lerp(low.error[k][below], low.error[k][above], part);
+            const double b = std::lerp(high.error[k][below], high.error[k][above], part);
             double value = b;
             if (i > 0) {
                 const double x = std::log2(static_cast<double>(span) / static_cast<double>(low.span));
@@ -384,6 +536,15 @@ public:
 
     /// Error of repeating a measured position `distance` frames away.
     double holding(std::size_t marker, std::size_t distance) const {
+        std::size_t low = 1;
+        while (low * 2 <= distance) low *= 2;
+        const double a = heldFor(marker, low), b = heldFor(marker, low * 2);
+        if (!std::isfinite(a) || !std::isfinite(b)) return a;
+        return std::lerp(a, b, static_cast<double>(distance - low) / static_cast<double>(low));
+    }
+
+private:
+    double heldFor(std::size_t marker, std::size_t distance) const {
         double sum = 0, count = 0;
         const std::size_t stride = std::max<std::size_t>(1, input_.frames() / 200);
         for (std::size_t t = 0; t + distance < input_.frames(); t += stride) {
@@ -395,7 +556,6 @@ public:
         return count > 0 ? std::hypot(std::sqrt(sum / count), kNoiseMm) : kUnknown;
     }
 
-private:
     static constexpr std::size_t kBins = 6;
     struct Profile {
         std::size_t span = 0;

@@ -132,7 +132,20 @@ Steps:
 2. Fix how combined chooses on long gaps, using rigid or weighted PCA where helpers come and go. This changes the models' starting fill, so both must be retrained and the old model files stop matching their results.
 3. Train attention on gaps up to 300 frames with a window longer than the gap. Check memory first: 192 frames already needs 2.5 GB at batch 16.
 
-**Known problem:** `rigid`, `pca`, `neighbour` and `blended` can jump in the middle of a gap when the set of visible helpers changes. The viewer showed this. In one 1000-frame recording `blended` moved a marker more than 50 mm in a single frame 43 times, by up to 595 mm; linear, cubic and combined never did. Mean error hides it. Fix it after the current training run, which starts from `blended`, and have `datafill_eval` report jumps as well.
+**Jumps, fixed in `neighbour` and `blended`.** Both could move a marker hundreds of millimetres in one frame, mid-gap. The viewer showed it; mean error hid it. `datafill_eval` now counts jumps: frames where the error's step changes by more than 20 mm. `blended` before and after, on seeds 1 / 2 / 3, which were not used for tuning:
+
+| | Jumps before | Jumps after | Worst before, mm | Worst after, mm | Mean before, mm | Mean after, mm |
+|---|---|---|---|---|---|---|
+| Gaps up to 60 | 855 / 1292 / 838 | 34 / 23 / 16 | 607 / 743 / 260 | 59 / 32 / 40 | 12.62 / 11.13 / 8.21 | 11.70 / 10.23 / 8.15 |
+| Gaps up to 300 | 917 / 1154 / 924 | 11 / 32 / 18 | 852 / 2471 / 2402 | 40 / 177 / 31 | 89.39 / 63.40 / 54.36 | 77.75 / 52.63 / 46.57 |
+
+There were three causes:
+
+- **Helpers changing.** Each set of helpers has its own offset, so switching sets moved the marker. The fill now steps from frame to frame using only helpers visible in both, and solves the whole gap at once from both ends.
+- **The body's facing flipping.** All markers counted the same when fitting the body, so swinging arms blurred the average pose until the way it faced could spin round in one frame. Markers now count by how well they keep their place, so the trunk decides.
+- **Weights changing in steps** when averaging methods in `blended`. They now change smoothly.
+
+What is left is mostly corners at total dropouts, as linear interpolation has. The 177 mm case happens when the helpers lie almost in a line, which leaves their twist undetermined. `rigid` and `pca` still jump, and `combined` can where it uses them. They stay as they are, as plain reference methods. Models trained from `blended` before this change no longer match it and need retraining.
 
 **Done when:** the best model beats every baseline in every gap-length row up to 300 frames, on seeds 1 to 3.
 

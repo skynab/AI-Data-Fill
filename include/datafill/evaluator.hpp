@@ -11,6 +11,10 @@
 
 namespace datafill {
 
+/// A change of step this large between frames shows as a jump. A fill that is smooth but
+/// wrong stays far below it, however fast the marker really moves.
+inline constexpr double kJumpMm = 20;
+
 /// Raw error samples for one row of a report. Only gaps are scored: velocity and
 /// acceleration use the steps that touch at least one filled frame.
 struct Errors {
@@ -21,6 +25,10 @@ struct Errors {
     std::vector<double> acceleration;  ///< mm/s^2
     std::vector<double> edgeJump;      ///< mm: error in the step between a measured and a filled frame.
     std::vector<double> segment;       ///< mm: error in distance to each other marker on the same segment.
+
+    /// Frames where the error's step changes by more than kJumpMm. Averages hide these.
+    std::size_t jumps = 0;
+    double worstJump = 0;              ///< mm: largest such change.
 
     void append(const Errors& other);
 };

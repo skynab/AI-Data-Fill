@@ -51,6 +51,25 @@ TEST(Evaluator, MatchesHandCalculatedErrors) {
     EXPECT_EQ(row(report.byGapPlacement, "interior").errors.hidden, 3u);
 }
 
+TEST(Evaluator, CountsJumpsButNotSmoothErrors) {
+    const Sequence truth = stillPair(20);
+    Sequence masked = truth, jumpy = truth, smooth = truth;
+    for (std::size_t t = 4; t < 16; ++t) {
+        masked.setMissing(t, 0);
+        const Vec3 p = truth.point(t, 0);
+        const float ramp = 15 * static_cast<float>(std::min(t - 3, 16 - t));  // Up to 90 mm off, 15 mm a frame.
+        smooth.setPoint(t, 0, {p.x + ramp, p.y, p.z});
+        jumpy.setPoint(t, 0, {p.x + (t < 10 ? 0.0f : 50.0f), p.y, p.z});
+    }
+    Report good("smooth"), bad("jumpy");
+    score(truth, masked, smooth, good);
+    score(truth, masked, jumpy, bad);
+    EXPECT_EQ(good.overall.jumps, 0u);
+    EXPECT_FLOAT_EQ(static_cast<float>(good.overall.worstJump), 15);
+    EXPECT_EQ(bad.overall.jumps, 4u);  // Either side of the jump in the middle, and of the one at the end.
+    EXPECT_FLOAT_EQ(static_cast<float>(bad.overall.worstJump), 50);
+}
+
 TEST(Evaluator, EdgeGapsHaveOneBoundary) {
     const Sequence truth = stillPair(10);
     for (const std::size_t t : {std::size_t{0}, std::size_t{9}}) {

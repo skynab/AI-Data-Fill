@@ -207,6 +207,40 @@ TEST(Neighbour, LearnsHowAMarkerShiftsAsItsNeighboursBend) {
     EXPECT_LT(worstError(truth, NeighbourFiller().fill(masked)) * 4, worstError(truth, RigidFiller().fill(masked)));
 }
 
+/// Largest change of step in the error inside or beside a gap: what shows as a jump.
+double worstJump(const Sequence& truth, const Sequence& masked, const Sequence& filled) {
+    Report report("");
+    score(truth, masked, filled, report);
+    return report.overall.worstJump;
+}
+
+TEST(Neighbour, DoesNotJumpWhenHelpersVanishMidGap) {
+    SyntheticConfig config;
+    config.sequences = 6;
+    const SyntheticSource source(config);
+    for (std::size_t i = 0; i < source.size(); ++i) {
+        const Sequence truth = source.load(i);
+        Sequence masked = truth;
+        const std::size_t m = 3 * i + 4;
+        for (std::size_t t = 400; t < 520; ++t) masked.setMissing(t, m);
+        // Every marker near it disappears for the middle of the gap, then all of them for one frame.
+        for (std::size_t k = 0; k < truth.markers(); ++k) {
+            const bool near = k / 3 + 1 >= m / 3 && k / 3 <= m / 3 + 1;
+            for (std::size_t t = 440; near && t < 480; ++t) masked.setMissing(t, k);
+            masked.setMissing(500, k);
+        }
+        EXPECT_LT(worstJump(truth, masked, NeighbourFiller().fill(masked)), 30) << "sequence " << i;
+        EXPECT_LT(worstJump(truth, masked, BlendedFiller().fill(masked)), 20) << "sequence " << i;
+    }
+}
+
+TEST(Blended, RarelyJumpsOnRealisticGaps) {
+    SyntheticConfig config;
+    config.sequences = 4;
+    const Report report = evaluate(SyntheticSource(config), BlendedFiller(), MaskConfig{}, 1);
+    EXPECT_LT(report.overall.jumps, 20u);  // 100 to 300 before helpers were matched between frames.
+}
+
 TEST(Blended, FollowsWhicheverMethodSuitsTheGap) {
     // Alone, a marker can only be interpolated. A short gap on a smooth path suits cubic.
     const Sequence lone = record(600, {kCurve});
