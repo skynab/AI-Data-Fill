@@ -59,7 +59,18 @@ C3D recordings can be converted. Put each subject in a folder of its own:
 ./build/datafill_import --in captures --out data
 ```
 
-This converts to millimetres and Y up, and removes a subject prefix from marker names. Many files do not record which axis is up. Those are an error unless you give it, usually with `--up z`; check in the viewer that the body stands upright. `--up` applies to every file, even one that records something else. The tool also says if a file marks points as interpolated, which means gaps were probably filled already.
+This converts to millimetres and Y up, and removes a subject prefix from marker names. Many files do not record which axis is up. Those are an error unless you give it, usually with `--up z`; check in the viewer that the body stands upright. `--up` applies to every file, even one that records something else.
+
+If the recordings do not all have the same markers in the same order, make a marker list first:
+
+```bash
+./build/datafill_import --in captures --list-markers markers.txt
+./build/datafill_import --in captures --out data --markers markers.txt
+```
+
+The first command writes every marker name it finds, with those missing from some recordings commented out. Edit the list to choose the markers and their order, and put any other names a marker goes by after it, such as `LASI, L_ASIS`. A recording that lacks a listed marker is skipped with an error; `--absent empty` keeps it, with that marker missing throughout.
+
+Some files mark points as interpolated, which means gaps were filled before you got them. These points are kept in the CSV file, with `# filled` lines saying where they are. Datasets load them as missing, so they are never used as the truth in training or scoring. Not every program follows this convention: if the marks are wrong, delete those lines. `datafill_fill` ignores the marks and keeps the points as they are.
 
 ```bash
 ./build/datafill_data --dir data

@@ -59,6 +59,27 @@ TEST(Csv, ReadsTheDocumentedFormat) {
     EXPECT_TRUE(s.segments.empty());
 }
 
+TEST(Csv, KeepsWhichPointsWereAlreadyFilled) {
+    const TempFolder folder;
+    Sequence s(5, 2, 100);
+    for (std::size_t t = 0; t < 5; ++t) {
+        for (std::size_t m = 0; m < 2; ++m) s.setPoint(t, m, {1, 2, 3});
+    }
+    s.markerNames = {"A b", "C"};
+    s.alreadyFilled = {{0, 1, 3}, {1, 4, 5}};
+    writeCsv(s, folder.path / "a.csv");
+    const Sequence read = readCsv(folder.path / "a.csv");
+    EXPECT_EQ(read.validity(), s.validity());  // Marked, not removed.
+    ASSERT_EQ(read.alreadyFilled.size(), 2u);
+    for (std::size_t i = 0; i < 2; ++i) {
+        EXPECT_EQ(read.alreadyFilled[i].marker, s.alreadyFilled[i].marker);
+        EXPECT_EQ(read.alreadyFilled[i].begin, s.alreadyFilled[i].begin);
+        EXPECT_EQ(read.alreadyFilled[i].end, s.alreadyFilled[i].end);
+    }
+    s.alreadyFilled = {{0, 1, 6}};
+    EXPECT_THROW(writeCsv(s, folder.path / "b.csv"), std::invalid_argument);
+}
+
 TEST(Csv, SaysWhatIsWrongAndWhere) {
     const std::string top = "# frame_rate,120\nframe,A.x,A.y,A.z\n";
     EXPECT_EQ(errorFrom(top + "0,1,2\n"), "a.csv:3: expected 4 cells but found 3");
@@ -70,6 +91,11 @@ TEST(Csv, SaysWhatIsWrongAndWhere) {
     EXPECT_EQ(errorFrom("# frame_rate,0\n"), "a.csv:1: frame_rate must be one positive number");
     EXPECT_EQ(errorFrom("# frame_rate,1\nframe,A.x,A.z,A.y\n"), "a.csv:2: columns 2 to 4 must be NAME.x, NAME.y and NAME.z");
     EXPECT_EQ(errorFrom("# frame_rate,1\nframe,A.x,A.y,A.z,A.x,A.y,A.z\n"), "a.csv:2: marker A appears twice");
+    const std::string rest = "\n# frame_rate,1\nframe,A.x,A.y,A.z\n0,1,2,3\n";
+    EXPECT_EQ(errorFrom("# filled,A,0,0" + rest), "no error");
+    EXPECT_EQ(errorFrom("# filled,B,0,0" + rest), "a.csv:1: there is no marker B");
+    EXPECT_EQ(errorFrom("# filled,A,0,1" + rest), "a.csv:1: the recording ends before frame 1");
+    EXPECT_EQ(errorFrom("# filled,A,1,0" + rest), "a.csv:1: filled must be a marker, its first frame and its last frame");
     EXPECT_NE(errorFrom(""), "no error");
     EXPECT_THROW(readCsv("/no/such/file.csv"), std::runtime_error);
 }

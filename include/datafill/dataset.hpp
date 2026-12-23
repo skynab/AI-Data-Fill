@@ -42,6 +42,7 @@ void writeSplits(const Splits& splits, const std::filesystem::path& folder);
 
 /// Loads the recordings of one split. Throws if a recording has no split yet, if the
 /// split is empty, or if recordings differ in markers, marker order or frame rate.
+/// Points marked as already filled are loaded as missing.
 std::vector<Sequence> loadSplit(const std::filesystem::path& folder, Split split);
 
 /// Serves sequences already in memory.

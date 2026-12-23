@@ -58,7 +58,7 @@ int run(int argc, char** argv) {
     std::set<std::string> groups;
     std::set<std::vector<std::string>> markerSets;
     std::set<float> frameRates;
-    std::size_t problems = 0, points = 0, missing = 0, edgeGaps = 0, neverMeasured = 0;
+    std::size_t problems = 0, points = 0, missing = 0, alreadyFilled = 0, edgeGaps = 0, neverMeasured = 0;
     std::size_t shortest = std::numeric_limits<std::size_t>::max(), longest = 0, frames = 0;
     double seconds = 0;
     std::vector<double> gapLengths;
@@ -74,6 +74,8 @@ int run(int argc, char** argv) {
             ++problems;
             continue;
         }
+        alreadyFilled += countAlreadyFilled(s);
+        hideAlreadyFilled(s);  // As training and scoring do.
         groups.insert(file.group);
         markerSets.insert(s.markerNames);
         frameRates.insert(s.frameRate());
@@ -110,6 +112,10 @@ int run(int argc, char** argv) {
         std::printf("range of %c      %.0f to %.0f mm\n", axes[a], static_cast<double>(low[a]), static_cast<double>(high[a]));
     }
     std::printf("missing points  %.2f%%\n", points > 0 ? 100.0 * static_cast<double>(missing) / static_cast<double>(points) : 0.0);
+    if (alreadyFilled > 0) {
+        std::printf("already filled  %.2f%% (included in the missing points and gaps, as they are not used)\n",
+                    100.0 * static_cast<double>(alreadyFilled) / static_cast<double>(points));
+    }
     if (!gapLengths.empty()) {
         std::printf("gaps            %zu (%zu touch a start or end)\n", gapLengths.size(), edgeGaps);
         std::printf("gap length      median %.0f, 95th percentile %.0f, longest %.0f frames\n", percentile(gapLengths, 0.5),

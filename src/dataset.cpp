@@ -128,6 +128,7 @@ std::vector<Sequence> loadSplit(const std::filesystem::path& folder, Split split
         } else if (sequence.frameRate() != sequences.front().frameRate()) {
             throw std::runtime_error(file.path.string() + " does not have the same frame rate as " + first.string());
         }
+        hideAlreadyFilled(sequence);
         sequences.push_back(std::move(sequence));
     }
     if (sequences.empty()) throw std::runtime_error("no " + std::string(toString(split)) + " recordings in " + folder.string());

@@ -46,6 +46,7 @@ The project is C++ throughout: data handling, baselines, evaluation, training an
 | Filler | Common interface for every method, baseline or model |
 | Evaluator | Scores any filler on identical masked data |
 | Trainer | Model, losses, checkpoints |
+| Marker list | Picks, orders and renames markers, so recordings that differ can form one dataset |
 | Command-line tools | Fill a file, run an evaluation, train |
 | Viewer | Shows raw and filled markers in 3D for checking by eye; see [VIEWER.md](VIEWER.md) |
 
@@ -169,7 +170,7 @@ What is left is mostly corners at total dropouts, as linear interpolation has. T
 
 - Convert the actual format to the project's CSV format (`datafill_import` does this for C3D), then inspect the data with `datafill_data` before training.
 - Measure `N`, frame rate, noise and, if raw captures are available, real gap statistics. Tune the masker to match.
-- Check whether the "clean" data was itself gap-filled. If so, exclude those spans from training loss and evaluation where they can be identified.
+- Check whether the "clean" data was itself gap-filled. Points that C3D files mark as interpolated are already left out of training and evaluation. Fills that are not marked still have to be found some other way.
 - Split by subject, never by window. `datafill_data` does this if each subject has its own folder.
 - Training picks a recording at random, then a window within it. If recording lengths vary widely, weight the choice by length.
 - Rerun all baselines, then train the convolution and attention models.
@@ -266,8 +267,8 @@ Phases 1 to 3 and the phase 5 model are complete, and so is the infrastructure f
 C3D import is also done. It reads 45 of 46 [sample files from c3d.org](https://www.c3d.org/sampledata.html) (sets 00, 01, 02, 03, 08, 26 and 29), from seven or more makers' systems; the other has no markers. Files holding the same recording in all six number formats give the same positions, to within the rounding of the whole-number formats. What those files say about real data:
 
 - **Most do not record which axis is up,** and they do not all agree, so it has to be given.
-- **Marker lists differ between recordings, even within one set.** Some have unnamed tracks or virtual markers. Expect to need a way to pick and order markers.
-- **Several mark some points as interpolated.** Check for this in the dataset.
+- **Marker lists differ between recordings, even within one set.** Some have unnamed tracks or virtual markers. `datafill_import --markers` picks, orders and renames them.
+- **Several mark some points as interpolated.** The import records which, and datasets load them as missing. Checked only on generated files: scores and training were the same whether those points held wildly wrong positions or were missing.
 
 A first look at real motion: one OptiTrack recording from set 29 (79 seconds, 34 markers, 100 fps), mean position error in mm, evaluation seed 1. One recording settles nothing.
 

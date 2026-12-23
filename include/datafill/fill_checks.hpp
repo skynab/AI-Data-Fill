@@ -32,11 +32,6 @@ struct GapCheck {
     double supported = 0;
 };
 
-/// A filled gap: frames [begin, end) of one marker.
-struct FilledGap {
-    std::size_t marker = 0, begin = 0, end = 0;
-};
-
 /// Looks for signs that a fill is wrong, without knowing the true positions. Limits come
 /// from how each marker moves where it was measured. A finding means "look here", and no
 /// finding does not mean the fill is right.

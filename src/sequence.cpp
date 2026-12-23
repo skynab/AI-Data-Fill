@@ -44,4 +44,19 @@ std::vector<Gap> findGaps(const Sequence& sequence, std::size_t marker) {
     return gaps;
 }
 
+std::size_t countAlreadyFilled(const Sequence& sequence) {
+    std::size_t count = 0;
+    for (const FilledGap& gap : sequence.alreadyFilled) {
+        for (std::size_t t = gap.begin; t < gap.end; ++t) count += sequence.valid(t, gap.marker);
+    }
+    return count;
+}
+
+void hideAlreadyFilled(Sequence& sequence) {
+    for (const FilledGap& gap : sequence.alreadyFilled) {
+        for (std::size_t t = gap.begin; t < gap.end; ++t) sequence.setMissing(t, gap.marker);
+    }
+    sequence.alreadyFilled.clear();
+}
+
 }  // namespace datafill

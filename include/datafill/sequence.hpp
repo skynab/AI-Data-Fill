@@ -18,6 +18,11 @@ inline Vec3 operator*(Vec3 a, float s) { return {a.x * s, a.y * s, a.z * s}; }
 float length(Vec3 v);
 bool isFinite(Vec3 v);
 
+/// A filled gap: frames [begin, end) of one marker.
+struct FilledGap {
+    std::size_t marker = 0, begin = 0, end = 0;
+};
+
 /// A recording of a fixed set of markers. Positions are in millimetres, Y up.
 ///
 /// Storage is contiguous and frame-major: (frames, markers, 3) for points and
@@ -56,6 +61,10 @@ public:
     /// Optional: the rigid segment each marker belongs to (-1 for none), or empty.
     std::vector<int> segments;
 
+    /// Optional: points that were filled before we got the recording, so are not measured.
+    /// They are valid like any other until hideAlreadyFilled() is called.
+    std::vector<FilledGap> alreadyFilled;
+
 private:
     std::size_t index(std::size_t frame, std::size_t marker) const { return frame * markers_ + marker; }
 
@@ -72,6 +81,13 @@ struct Gap {
 };
 
 std::vector<Gap> findGaps(const Sequence& sequence, std::size_t marker);
+
+/// Points in `alreadyFilled` that have a position.
+std::size_t countAlreadyFilled(const Sequence& sequence);
+
+/// Makes the points in `alreadyFilled` missing and clears the list. Somebody else's guess is
+/// then never taken for the truth, in training or in scoring.
+void hideAlreadyFilled(Sequence& sequence);
 
 /// Where sequences come from. Implement this once per file format.
 class SequenceSource {

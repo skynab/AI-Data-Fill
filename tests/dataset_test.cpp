@@ -3,6 +3,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <cmath>
 #include <stdexcept>
 
 #include "temp_folder.hpp"
@@ -74,6 +75,16 @@ TEST(Dataset, LoadsOnlyTheRequestedSplit) {
     ASSERT_EQ(test.size(), 1u);
     EXPECT_EQ(test[0].frames(), 2u);
     EXPECT_THROW(loadSplit(folder.path, Split::validation), std::runtime_error);  // Empty.
+}
+
+TEST(Dataset, LoadsAlreadyFilledPointsAsMissing) {
+    const TempFolder folder;
+    folder.write("splits.txt", "training a\n");
+    folder.write("a.csv", "# filled,A,1,2\n" + kRecording + "1,1,2,3\n2,1,2,3\n3,1,2,3\n");
+    const Sequence s = loadSplit(folder.path, Split::training).at(0);
+    EXPECT_EQ(s.validity(), (std::vector<std::uint8_t>{1, 0, 0, 1}));
+    EXPECT_TRUE(std::isnan(s.point(1, 0).x));
+    EXPECT_TRUE(s.alreadyFilled.empty());
 }
 
 TEST(Dataset, RejectsRecordingsThatDoNotMatch) {

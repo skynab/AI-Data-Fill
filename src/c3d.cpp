@@ -329,6 +329,7 @@ C3dRecording parse(Bytes bytes, const std::string& chosenUp) {
 
     Sequence sequence(frames, columns.size(), rate);
     std::vector<std::size_t> zeroResidual(columns.size()), measured(columns.size());
+    std::vector<std::vector<FilledGap>> zeroRuns(columns.size());
     for (std::size_t t = 0; t < frames; ++t) {
         for (std::size_t m = 0; m < columns.size(); ++m) {
             const std::size_t at = data + t * bytesPerFrame + columns[m] * 4 * wordSize;
@@ -351,13 +352,20 @@ C3dRecording parse(Bytes bytes, const std::string& chosenUp) {
             if (!isFinite(p)) continue;
             sequence.setPoint(t, m, turnUpright(p, up));
             ++measured[m];
-            if (whollyZero && (status & 0xff) == 0) ++zeroResidual[m];
+            if (whollyZero && (status & 0xff) == 0) {
+                ++zeroResidual[m];
+                if (zeroRuns[m].empty() || zeroRuns[m].back().end != t) zeroRuns[m].push_back({m, t, t});
+                zeroRuns[m].back().end = t + 1;
+            }
         }
     }
     std::size_t computedMarkers = 0;
     for (std::size_t m = 0; m < columns.size(); ++m) {
-        if (zeroResidual[m] < measured[m]) result.likelyFilled += zeroResidual[m];
-        else if (measured[m] > 0) ++computedMarkers;
+        if (zeroResidual[m] < measured[m]) {
+            sequence.alreadyFilled.insert(sequence.alreadyFilled.end(), zeroRuns[m].begin(), zeroRuns[m].end());
+        } else if (measured[m] > 0) {
+            ++computedMarkers;
+        }
     }
     // If it is every marker, the program just did not record residuals.
     if (computedMarkers > 0 && computedMarkers < columns.size()) {

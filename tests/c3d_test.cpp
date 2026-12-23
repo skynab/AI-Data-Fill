@@ -134,7 +134,7 @@ TEST(C3d, ReadsEveryNumberFormat) {
             expectPoint(s, 1, 0, {-11.5f, 21, 31});
             EXPECT_FALSE(s.valid(1, 1));
             EXPECT_TRUE(r.notes.empty());
-            EXPECT_EQ(r.likelyFilled, 0u);
+            EXPECT_TRUE(s.alreadyFilled.empty());
         }
     }
 }
@@ -149,23 +149,43 @@ TEST(C3d, MissingPoints) {
     EXPECT_FALSE(s.valid(1, 1));
 }
 
-TEST(C3d, CountsPointsMarkedAsFilled) {
+TEST(C3d, FindsPointsMarkedAsFilled) {
     Builder file;
     file.frames[0][0].residual = 0;
     file.frames[0][1].residual = 0x0300;  // Seen by two cameras, residual 0.
     file.frames[1][0].residual = 0.5f;    // A fraction is not zero.
-    EXPECT_EQ(read(file.build()).likelyFilled, 2u);
+    const Sequence marked = read(file.build()).sequence;
+    EXPECT_EQ(countAlreadyFilled(marked), 2u);
+    ASSERT_EQ(marked.alreadyFilled.size(), 2u);
+    EXPECT_EQ(marked.alreadyFilled[1].marker, 1u);
+    EXPECT_EQ(marked.alreadyFilled[1].begin, 0u);
+    EXPECT_EQ(marked.alreadyFilled[1].end, 1u);
     // A marker that is 0 throughout was computed, which says nothing about gaps.
     file.frames[1][1].residual = 0;
     const C3dRecording computed = read(file.build());
-    EXPECT_EQ(computed.likelyFilled, 1u);
+    EXPECT_EQ(countAlreadyFilled(computed.sequence), 1u);
     EXPECT_EQ(computed.notes.size(), 1u);
     // If every residual is 0, the program simply did not record them.
     for (auto& frame : file.frames) {
         for (Point& p : frame) p.residual = 0;
     }
-    EXPECT_EQ(read(file.build()).likelyFilled, 0u);
+    EXPECT_EQ(countAlreadyFilled(read(file.build()).sequence), 0u);
     EXPECT_TRUE(read(file.build()).notes.empty());
+}
+
+TEST(C3d, JoinsFilledFramesIntoRuns) {
+    Builder file;
+    file.frames.clear();
+    // Marker A: residual 0 in frames 1-2 and 4-5, with 3 missing between them.
+    for (const float residual : {1, 0, 0, -1, 0, 0, 1, 0}) file.frames.push_back({{1, 2, 3, residual}, {4, 5, 6, 1}});
+    const Sequence s = read(file.build()).sequence;
+    ASSERT_EQ(s.alreadyFilled.size(), 3u);
+    const std::size_t expected[][2] = {{1, 3}, {4, 6}, {7, 8}};
+    for (std::size_t i = 0; i < 3; ++i) {
+        EXPECT_EQ(s.alreadyFilled[i].marker, 0u);
+        EXPECT_EQ(s.alreadyFilled[i].begin, expected[i][0]);
+        EXPECT_EQ(s.alreadyFilled[i].end, expected[i][1]);
+    }
 }
 
 TEST(C3d, ConvertsUnits) {

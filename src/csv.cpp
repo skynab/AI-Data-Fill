@@ -67,6 +67,11 @@ Sequence readCsv(const std::filesystem::path& path) {
     std::vector<std::string> names;
     std::vector<float> values;
     std::size_t frames = 0;
+    struct FilledLine {
+        std::string marker;
+        std::size_t first, last, lineNumber;
+    };
+    std::vector<FilledLine> filledLines;  // Checked at the end, when the markers and length are known.
     for (std::size_t begin = 0; begin < text.size();) {
         const std::size_t newline = std::min(text.find('\n', begin), text.size());
         std::string_view line(text.data() + begin, newline - begin);
@@ -87,6 +92,11 @@ Sequence readCsv(const std::filesystem::path& path) {
                     if (!segment) fail("segments must be whole numbers");
                     segments.push_back(*segment);
                 }
+            } else if (cells[0] == "# filled") {
+                const auto first = cells.size() == 4 ? parseWhole<std::size_t>(cells[2]) : std::nullopt;
+                const auto last = cells.size() == 4 ? parseWhole<std::size_t>(cells[3]) : std::nullopt;
+                if (!first || !last || *first > *last) fail("filled must be a marker, its first frame and its last frame");
+                filledLines.push_back({std::string(cells[1]), *first, *last, lineNumber});
             } else if (cells[0] == "frame") {
                 if (!(frameRate > 0)) fail("'# frame_rate' must come before the column names");
                 if (cells.size() < 4 || cells.size() % 3 != 1) fail("expected 'frame', then x, y and z for each marker");
@@ -103,7 +113,7 @@ Sequence readCsv(const std::filesystem::path& path) {
                 }
                 if (!segments.empty() && segments.size() != names.size()) fail("segments must have one value per marker");
             } else {
-                fail("expected '# frame_rate', '# segments' or the column names");
+                fail("expected '# frame_rate', '# segments', '# filled' or the column names");
             }
             continue;
         }
@@ -133,6 +143,13 @@ Sequence readCsv(const std::filesystem::path& path) {
             if (!std::isnan(p[0])) sequence.setPoint(t, m, {p[0], p[1], p[2]});
         }
     }
+    for (const FilledLine& line : filledLines) {
+        lineNumber = line.lineNumber;
+        const auto marker = std::find(names.begin(), names.end(), line.marker);
+        if (marker == names.end()) fail("there is no marker " + line.marker);
+        if (line.last >= frames) fail("the recording ends before frame " + std::to_string(line.last));
+        sequence.alreadyFilled.push_back({static_cast<std::size_t>(marker - names.begin()), line.first, line.last + 1});
+    }
     sequence.markerNames = std::move(names);
     sequence.segments = std::move(segments);
     return sequence;
@@ -153,16 +170,24 @@ void writeCsv(const Sequence& sequence, const std::filesystem::path& path) {
         text += "\n# segments";
         for (const int segment : sequence.segments) text += "," + std::to_string(segment);
     }
-    text += "\nframe";
+    std::string header = "\nframe";
+    std::vector<std::string> names;
     std::set<std::string> seen;
     for (std::size_t m = 0; m < markers; ++m) {
         const std::string name = sequence.markerNames.empty() ? "marker" + std::to_string(m + 1) : sequence.markerNames[m];
         if (name.empty() || name.find_first_of(",\r\n") != std::string::npos || !seen.insert(name).second) {
             throw std::invalid_argument("marker names must be unique, not empty, and free of commas and line breaks");
         }
-        for (const char* axis : {".x", ".y", ".z"}) text += "," + name + axis;
+        for (const char* axis : {".x", ".y", ".z"}) header += "," + name + axis;
+        names.push_back(name);
     }
-    text += '\n';
+    for (const FilledGap& gap : sequence.alreadyFilled) {
+        if (gap.marker >= markers || gap.begin >= gap.end || gap.end > sequence.frames()) {
+            throw std::invalid_argument("an already filled gap is outside the recording");
+        }
+        text += "\n# filled," + names[gap.marker] + "," + std::to_string(gap.begin) + "," + std::to_string(gap.end - 1);
+    }
+    text += header + '\n';
     for (std::size_t t = 0; t < sequence.frames(); ++t) {
         text += std::to_string(t);
         for (std::size_t m = 0; m < markers; ++m) {

@@ -48,6 +48,7 @@ add_library(datafill
   src/fill_checks.cpp
   src/filler.cpp
   src/interpolation.cpp
+  src/markers.cpp
   src/masker.cpp
   src/pca.cpp
   src/rigid.cpp
@@ -94,6 +95,7 @@ if(DATAFILL_BUILD_TESTS)
     tests/evaluator_test.cpp
     tests/fill_checks_test.cpp
     tests/filler_test.cpp
+    tests/markers_test.cpp
     tests/masker_test.cpp
     tests/synthetic_test.cpp
     tests/viewer_test.cpp)
