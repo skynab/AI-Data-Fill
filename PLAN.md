@@ -302,7 +302,7 @@ Phase 4 was rehearsed on [recordings of children and adolescents](https://zenodo
 
 **The data.** Only 0.13% of points are missing, and no file marks points as filled, so it says little about real gaps. A sample of 60 recordings had no stretch smooth enough to be linear or cubic interpolation; fills made in other ways would not show. Recordings are short: half are under 501 frames, and 47 to 3352 in all.
 
-The validation scores below, and those for bone repair, are on recordings with the reported swaps undone: see "Swapped markers". The model was trained before swaps were known about, so its training data still has them.
+The validation scores below, and those for bone repair, are on recordings with the reported swaps undone: see "Swapped markers". The model scored below was trained with swaps still in its data. Training it again without them made no difference.
 
 **Baselines** on the validation people, mean position error in mm, seed 1:
 
@@ -403,7 +403,18 @@ Nearly all found were right to the frame. There were 6 wrong reports in 2900 tri
 | Blended, gaps up to 300 | 31.47 / 43.73 | 31.41 / 43.67 |
 | Bone repair, whole chain, 120 frames | 15.92 / 15.80 | 15.66 / 15.52 |
 
-- The model has not been retrained without the swaps in its training data. The 5-marker limit and the bone repair settings were also chosen with swaps left in.
+- **Retraining without the swaps made no difference.** 1233 reported swaps were undone in 476 of the 3741 training recordings, without checking each one. The model was then trained again with the same settings and seed (`models/susu-attention-fixed.pt`, not in git). Both models everywhere, on the same gaps up to 60 frames, in the corrected validation recordings:
+
+| Gap seed | 1 | 2 | 3 | 4 | Mean |
+|---|---|---|---|---|---|
+| Trained with swaps, mm | 5.23 | 4.93 | 5.23 | 4.98 | 5.09 |
+| Trained without, mm | 5.26 | 4.91 | 5.22 | 5.03 | 5.11 |
+| Trained with swaps, jumps over 20 mm | 1907 | 1928 | 1776 | 1605 | 1804 |
+| Trained without, jumps over 20 mm | 1828 | 1839 | 1902 | 1522 | 1773 |
+
+- It is one training run each, so this cannot rule out a small effect either way. On gaps up to 300 frames, with the 5-marker and 60-frame limits, the two also match: 31.10 / 43.37 mm against 31.13 / 43.41.
+- Training took 95 minutes with the Mac kept awake. The first run's 10 hours seem to have been mostly sleep.
+- The 5-marker limit and the bone repair settings were chosen with swaps left in, and were not chosen again.
 - **Run it on the real data first,** before training.
 - A 10-minute take with 10% missing takes 16 s, and under 1 s with none missing.
 - Not done: swaps that last a whole recording (needs a template of the marker set), and one marker taking another's name while the other is lost for good.
