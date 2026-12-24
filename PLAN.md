@@ -302,20 +302,22 @@ Phase 4 was rehearsed on [recordings of children and adolescents](https://zenodo
 
 **The data.** Only 0.13% of points are missing, and no file marks points as filled, so it says little about real gaps. A sample of 60 recordings had no stretch smooth enough to be linear or cubic interpolation; fills made in other ways would not show. Recordings are short: half are under 501 frames, and 47 to 3352 in all.
 
+The validation scores below, and those for bone repair, are on recordings with the reported swaps undone: see "Swapped markers". The model was trained before swaps were known about, so its training data still has them.
+
 **Baselines** on the validation people, mean position error in mm, seed 1:
 
 | | Hold | Linear | Cubic | Rigid | PCA | Weighted | Combined | Neighbour | Blended |
 |---|---|---|---|---|---|---|---|---|---|
 | 1 frame | 4.06 | 0.61 | 0.63 | 0.50 | 0.48 | 0.55 | 0.48 | 0.59 | 0.44 |
 | 2-5 frames | 9.17 | 1.18 | 1.04 | 0.88 | 0.94 | 0.96 | 0.74 | 0.95 | 0.69 |
-| 6-15 frames | 24.30 | 4.18 | 2.52 | 2.75 | 3.49 | 3.00 | 1.54 | 2.68 | 1.53 |
-| 16-30 frames | 50.98 | 15.04 | 8.72 | 9.27 | 11.81 | 10.30 | 5.17 | 8.50 | 4.77 |
-| 31-60 frames | 95.65 | 34.19 | 20.10 | 18.18 | 24.07 | 22.80 | 12.00 | 15.03 | 9.25 |
-| All, gaps up to 60 | 63.65 | 20.93 | 12.31 | 11.59 | 15.17 | 14.08 | 7.35 | 9.89 | 5.96 |
-| Touching an end | 71.23 | 71.23 | 71.23 | 20.59 | 32.15 | 32.87 | 20.59 | 12.19 | 11.89 |
-| All, gaps up to 300 | 174.95 | 80.17 | 81.64 | 42.96 | 45.96 | 54.31 | 54.75 | 34.21 | 31.47 |
+| 6-15 frames | 24.29 | 4.18 | 2.51 | 2.75 | 3.48 | 3.00 | 1.53 | 2.67 | 1.53 |
+| 16-30 frames | 50.98 | 15.03 | 8.71 | 9.26 | 11.80 | 10.30 | 5.16 | 8.49 | 4.76 |
+| 31-60 frames | 95.64 | 34.19 | 20.10 | 18.16 | 24.04 | 22.80 | 11.98 | 15.01 | 9.24 |
+| All, gaps up to 60 | 63.65 | 20.92 | 12.30 | 11.57 | 15.15 | 14.08 | 7.34 | 9.88 | 5.94 |
+| Touching an end | 71.24 | 71.24 | 71.24 | 20.56 | 32.07 | 32.88 | 20.56 | 12.14 | 11.85 |
+| All, gaps up to 300 | 174.95 | 80.16 | 81.62 | 42.92 | 45.94 | 54.30 | 54.69 | 34.21 | 31.41 |
 
-- **`blended` is best overall at both limits.** On gaps up to 300, `neighbour` is slightly ahead with 1 to 16 markers missing, and at an end.
+- **`blended` is best overall at both limits.** On gaps up to 300, `neighbour` is slightly ahead with 1 to 8 markers missing, and at an end.
 - **`weighted` beats `pca` on gaps up to 60 but not up to 300,** and is well behind `blended` on both. Its weak showing on synthetic data was not only down to the data.
 - **Synthetic data was too hard,** not too easy, for most methods: the errors here are about half as large.
 
@@ -325,19 +327,19 @@ Phase 4 was rehearsed on [recordings of children and adolescents](https://zenodo
 |---|---|---|
 | 1 frame | 0.44 | 0.44 |
 | 2-5 frames | 0.69 | 0.67 |
-| 6-15 frames | 1.53 | 1.38 |
-| 16-30 frames | 4.77 | 4.16 |
-| 31-60 frames | 9.25 | 8.14 |
-| 1 marker missing | 1.41 | 1.47 |
-| 2-4 missing | 2.05 | 2.10 |
-| 5-8 missing | 4.60 | 4.52 |
-| 9-16 missing | 5.41 | 5.26 |
-| 17+ missing | 7.73 | 6.35 |
-| All, seed 1 | 5.96 | 5.24 |
-| All, seed 2 | 5.58 | 4.96 |
-| Jumps over 20 mm, seeds 1 / 2 | 1915 / 1903 | 1944 / 1996 |
-| All, gaps up to 300, seed 1 | 31.47 | 30.68 |
-| Jumps, gaps up to 300, seed 1 | 3088 | 5031 |
+| 6-15 frames | 1.53 | 1.37 |
+| 16-30 frames | 4.76 | 4.15 |
+| 31-60 frames | 9.24 | 8.13 |
+| 1 marker missing | 1.37 | 1.44 |
+| 2-4 missing | 2.03 | 2.09 |
+| 5-8 missing | 4.59 | 4.51 |
+| 9-16 missing | 5.39 | 5.25 |
+| 17+ missing | 7.71 | 6.35 |
+| All, seed 1 | 5.94 | 5.23 |
+| All, seed 2 | 5.54 | 4.93 |
+| Jumps over 20 mm, seeds 1 / 2 | 1876 / 1839 | 1907 / 1928 |
+| All, gaps up to 300, seed 1 | 31.41 | 30.65 |
+| Jumps, gaps up to 300, seed 1 | 3067 | 4990 |
 
 - **The model is 11-12% better than `blended`, not the 60% or more it managed over `combined` on synthetic data.** As expected, most of that margin was the synthetic motion.
 - **Nearly all of the gain is when 17 or more markers are missing at once.** With 1 to 4 missing it is slightly worse. Whether it is worth using depends on how often that many vanish in real captures, which this dataset cannot say.
@@ -346,16 +348,16 @@ Phase 4 was rehearsed on [recordings of children and adolescents](https://zenodo
 
 | Mean mm, seeds 1 / 2 | Model everywhere | With the switch |
 |---|---|---|
-| 1 marker missing | 1.47 / 1.49 | 1.43 / 1.45 |
-| 2-4 missing | 2.10 / 2.01 | 2.07 / 1.99 |
-| All | 5.24 / 4.96 | 5.23 / 4.96 |
+| 1 marker missing | 1.44 / 1.49 | 1.40 / 1.45 |
+| 2-4 missing | 2.09 / 1.92 | 2.06 / 1.90 |
+| All | 5.23 / 4.93 | 5.23 / 4.93 |
 
 - **Gaps longer than the model was trained on now get `blended` too.** That is where nearly all the extra jumps were: inside gaps over 60 frames, not at their edges. It gives up about 60% of the model's small gain on long gaps. Shorter gaps are not affected. The fix that keeps the gain is to train on longer gaps. With gaps up to 300 frames, seeds 1 / 2:
 
 | | Blended | Model, any length | Model up to 60 frames |
 |---|---|---|---|
-| Mean mm | 31.47 / 43.73 | 30.68 / 42.92 | 31.14 / 43.43 |
-| Jumps over 20 mm | 3088 / 2749 | 5035 / 3994 | 3163 / 2741 |
+| Mean mm | 31.41 / 43.67 | 30.65 / 42.86 | 31.10 / 43.37 |
+| Jumps over 20 mm | 3067 / 2639 | 4995 / 3877 | 3143 / 2631 |
 
   All with the 5-marker limit. Model files now record the longest gap they were trained on. `models/susu-attention.pt` is older, so it needs `--model-up-to 60`.
 - Validation error was still falling slowly (5.50, 4.98, 4.87 mm at 2000, 4000 and 6000 steps). It was one training run, and four people to score on.
@@ -392,7 +394,16 @@ Nearly all found were right to the frame. There were 6 wrong reports in 2900 tri
 
 **The public dataset has real swaps in it.** Before any were put in, 51 were reported in 23 of the 432 validation recordings, and 169 in 60 of 432 from the four training people. In 42 of the 51 the positions leave no doubt: both markers exchange places in one frame. The other 9 are a mix of shuffles of three or more markers and doubtful cases.
 
-- So about 1 in 10 recordings had wrong data in our rehearsal, both in training and in scoring. It affects every method alike, but the scores above were not redone.
+- So about 1 in 10 recordings had wrong data in our rehearsal, both in training and in scoring. The validation scores were then rerun with all 51 undone, including the 9 doubtful ones, and the same gap seeds. Hardly anything changed, and no conclusion did:
+
+| Mean mm, seeds 1 / 2 | Swaps left in | Swaps undone |
+|---|---|---|
+| Blended, gaps up to 60 | 5.96 / 5.58 | 5.94 / 5.54 |
+| Model with the switch, gaps up to 60 | 5.23 / 4.96 | 5.23 / 4.93 |
+| Blended, gaps up to 300 | 31.47 / 43.73 | 31.41 / 43.67 |
+| Bone repair, whole chain, 120 frames | 15.92 / 15.80 | 15.66 / 15.52 |
+
+- The model has not been retrained without the swaps in its training data. The 5-marker limit and the bone repair settings were also chosen with swaps left in.
 - **Run it on the real data first,** before training.
 - A 10-minute take with 10% missing takes 16 s, and under 1 s with none missing.
 - Not done: swaps that last a whole recording (needs a template of the marker set), and one marker taking another's name while the other is lost for good.
@@ -405,19 +416,19 @@ Scored by replacing good motion with nonsense and repairing it. The motion is th
 
 | | Slerp | Smooth | Learned |
 |---|---|---|---|
-| One bone, 15 frames | 4.70 / 5.74 | 3.73 / 4.01 | 3.39 / 3.83 |
-| One bone, 30 frames | 13.26 / 10.23 | 8.03 / 7.06 | 8.58 / 6.83 |
-| One bone, 60 frames | 18.50 / 20.00 | 14.56 / 15.84 | 13.17 / 13.64 |
-| One bone, 120 frames | 23.17 / 22.15 | 23.31 / 24.32 | 10.91 / 10.99 |
-| Whole chain, 15 frames | 5.66 / 5.46 | 3.83 / 3.79 | 3.76 / 3.94 |
-| Whole chain, 30 frames | 12.45 / 13.52 | 7.91 / 8.93 | 8.75 / 9.73 |
-| Whole chain, 60 frames | 29.93 / 23.96 | 22.29 / 18.12 | 20.48 / 16.86 |
-| Whole chain, 120 frames | 30.92 / 31.04 | 31.71 / 28.59 | 15.92 / 15.80 |
+| One bone, 15 frames | 4.71 / 5.74 | 3.73 / 4.01 | 3.38 / 3.82 |
+| One bone, 30 frames | 13.27 / 10.23 | 8.02 / 7.05 | 8.54 / 6.83 |
+| One bone, 60 frames | 18.48 / 20.00 | 14.55 / 15.75 | 13.10 / 13.74 |
+| One bone, 120 frames | 23.08 / 22.15 | 23.23 / 24.31 | 10.74 / 11.00 |
+| Whole chain, 15 frames | 5.66 / 5.46 | 3.82 / 3.79 | 3.72 / 3.94 |
+| Whole chain, 30 frames | 12.11 / 13.52 | 7.59 / 8.93 | 8.39 / 9.73 |
+| Whole chain, 60 frames | 29.92 / 23.98 | 22.28 / 17.85 | 20.41 / 16.32 |
+| Whole chain, 120 frames | 30.81 / 30.95 | 31.59 / 28.48 | 15.66 / 15.52 |
 
 - **Learning pays off from about 60 frames, and halves the error at 120.** Up to 30 frames it is no better than `smooth` on position, and about 10% worse for a whole chain at 30, though its angles are closer in every row.
 - **Standing in markers for bones and using `blended` was tried first and dropped.** It did not clearly beat `smooth`, and jumped more.
 - **The root is only interpolated:** 21 mm off at 60 frames and 41 to 47 at 120.
 - The bones come from a rough solve of our own, so noise and shoulder movement differ from Motive's. Recordings are short and often repeat one movement, which suits learning. Check on real takes.
-- Not done: finding bad stretches, detecting swapped markers, keeping feet planted, limiting joints to what a body can do, and reading FBX.
+- Not done: finding bad stretches, keeping feet planted, limiting joints to what a body can do, and reading FBX.
 
 When requesting the data, ask for a small sample file early, the answers to the questions above, and whether any gaps were already filled.
