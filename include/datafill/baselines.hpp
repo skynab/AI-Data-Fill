@@ -3,9 +3,11 @@
 #include <cstddef>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "datafill/filler.hpp"
+#include "datafill/progress.hpp"
 
 namespace datafill {
 
@@ -156,6 +158,14 @@ protected:
     void predict(const Sequence& input, Sequence& output) const override;
 };
 
+struct BlendedConfig {
+    /// Whole gaps to fill, as found in the recording. The others stay missing. Empty for all.
+    /// Each gap is filled the same way whichever others are.
+    std::vector<FilledGap> only;
+    /// Optional. If it cancels, fill() throws Cancelled.
+    Progress progress;
+};
+
 /// Averages the linear, cubic and neighbour fills, weighted by the error each one is
 /// expected to have at that point.
 ///
@@ -163,10 +173,14 @@ protected:
 /// So there is no fixed gap length at which it changes method.
 class BlendedFiller : public Filler {
 public:
+    explicit BlendedFiller(BlendedConfig config = {}) : config_(std::move(config)) {}
     std::string name() const override { return "blended"; }
 
 protected:
     void predict(const Sequence& input, Sequence& output) const override;
+
+private:
+    BlendedConfig config_;
 };
 
 /// The hold method followed by the baselines, with default settings.

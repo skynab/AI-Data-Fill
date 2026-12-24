@@ -106,6 +106,69 @@ The first command shows how long gaps last, how many markers are missing at once
 
 This writes one web page that works in any browser and uses nothing from the network. Measured markers are white, filled ones green, and fills that look wrong orange. The list of gaps starts with the most suspicious and says why. Press `N` for the next gap, `S` to see raw and filled side by side, and space to play; the buttons' tooltips give the other keys. Drag to turn, shift-drag to move, and scroll to zoom. If you have the true positions, add `--truth clean.csv` to see the errors. No flag does not mean a fill is right: [VIEWER.md](VIEWER.md) says how much the checks catch. For a long recording, `--start` and `--frames` choose a part. The page contains the motion data, so share it as carefully as the recording.
 
+## Find swapped markers
+
+Finds stretches in which two markers carry each other's names, and can exchange them back:
+
+```bash
+./build/datafill_swaps --in data                                    # Checks every recording in a folder.
+./build/datafill_swaps --in take.csv --out fixed.csv --view swaps.html
+```
+
+- **Check each one before trusting it.** Most reports in real recordings were clearly right, but not all.
+- Do this before filling gaps or training: a swap is wrong data that looks measured.
+- The names used for most of the recording are taken to be right. A swap that lasts all of it cannot be found, and one that lasts over half is reported the wrong way round.
+- Swaps of a few frames are missed if the markers were out of sight on both sides of it.
+- From C++, use `findSwaps` and `undoSwaps` in [`swaps.hpp`](include/datafill/swaps.hpp). `datafill_swap_eval` scores them on a dataset.
+
+## Repair bone data
+
+This is a prototype. It replaces a stretch of a skeleton's motion that you know is wrong, in a BVH file:
+
+```bash
+./build/datafill_repair --in take.bvh                      # Lists the bones.
+./build/datafill_repair --in take.bvh --out fixed.bvh --chain LeftArm --from 400 --to 519 --view fixed.html
+```
+
+- `--chain` repairs a bone and every bone below it. `--bones` repairs only the ones named, and those below move with them. If markers were swapped, use `--chain`, because the bones below usually absorbed part of the error.
+- Bone lengths, other bones and other frames never change.
+- It learns from the rest of the recording how the bad bones turn with the good ones, so include some good motion of the same kind. The root (hips) is only interpolated.
+- It does not find bad stretches, and does not stop feet from sliding.
+- If markers were swapped and you still have them, it is better to fix the labels and solve again. That gives the real motion, not an estimate.
+- `datafill_bone_eval --data DIR` scores the methods on a folder of good BVH files.
+
+## Use it in another program
+
+[`include/datafill/engine.hpp`](include/datafill/engine.hpp) is all a host program needs. It fills gaps with `blended` and says which fills look wrong. It needs only Eigen, not LibTorch.
+
+```cmake
+add_subdirectory(AI-Data-Fill)
+target_link_libraries(your_program PRIVATE datafill)
+```
+
+```cpp
+#include "datafill/engine.hpp"
+
+datafill::Sequence take(frames, markers, frameRate);     // Every point starts out missing.
+take.setPoint(frame, marker, {x, y, z});                 // For each measured point, in millimetres.
+
+datafill::FillOptions options;
+options.maxGap = 120;                                    // Frames; 0 for any length.
+options.markers = {4, 5};                                // Leave empty for all.
+options.progress = [&](double done) { return !userPressedCancel; };
+
+const datafill::FillResult result = datafill::fillGaps(take, options);
+for (const datafill::GapFill& fill : result.gaps) {
+    if (fill.suspicious()) { /* fill.gap says where, fill.check.findings says why */ }
+}
+```
+
+- Measured points are never changed. If it is cancelled, you get the recording back unfilled.
+- `progress` is called on the thread doing the work, so run `fillGaps` off the interface's thread. Different threads can fill different recordings at once.
+- Ten minutes at 100 fps with 45 markers takes about 7 seconds and 430 MB on an M1 Pro. Cancelling takes effect within about a quarter of a second.
+- Pass all the markers even to fill one, because the others are what it is filled from.
+- It is a static C++20 library, to be built with the same compiler and settings as the host. It has only been built on macOS so far.
+
 ## Add a method
 
 Derive from `Filler` in `include/datafill/filler.hpp` and implement `predict()`. The base class keeps measured points unchanged and hides missing values from the method. To use a new file format, convert it to the CSV format with `writeCsv()`, as `tools/import.cpp` does for C3D.

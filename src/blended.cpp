@@ -15,6 +15,22 @@ namespace {
 constexpr double kUnknown = std::numeric_limits<double>::infinity();
 constexpr double kNoiseMm = 0.1;
 
+/// Passes on how far part of the job has got, and stops the job if it is cancelled.
+class Stage {
+public:
+    Stage(const Progress& progress, double from, double to) : progress_(progress), from_(from), to_(to) {}
+    void operator()(double done) const {
+        if (progress_ && !progress_(std::lerp(from_, to_, done))) throw Cancelled();
+    }
+
+private:
+    const Progress& progress_;
+    double from_, to_;
+};
+
+/// The gaps to fill, by marker.
+using GapLists = std::vector<std::vector<Gap>>;
+
 using Points = Eigen::Matrix<double, 3, Eigen::Dynamic>;  ///< One column per marker.
 
 /// A fill, and how far off each filled point is expected to be (root mean square, mm).
@@ -36,7 +52,7 @@ struct Body {
 /// Interpolated markers count for little.
 class BodyFit {
 public:
-    BodyFit(const Sequence& input, const Sequence& linear, const std::vector<std::size_t>& markers)
+    BodyFit(const Sequence& input, const Sequence& linear, const std::vector<std::size_t>& markers, const Stage& stage)
         : input_(input), linear_(linear), markers_(markers), bodies_(input.frames()),
           steadiness_(Eigen::VectorXd::Ones(static_cast<Eigen::Index>(markers.size()))) {
         if (markers.empty()) return;
@@ -47,6 +63,7 @@ public:
             Eigen::VectorXd squares = Eigen::VectorXd::Zero(count);
             const std::size_t frames = pass == 0 ? 1 : input.frames();
             for (std::size_t t = 0; t < frames; ++t) {
+                if (t % 256 == 0) stage((pass + static_cast<double>(t) / static_cast<double>(frames)) / 3);
                 bodies_[t] = fit(t, t, pose);
                 const Points turned = bodies_[t].rotation * pose;
                 sum += turned;
@@ -138,15 +155,17 @@ struct Local {
 
 class NeighbourModel {
 public:
-    explicit NeighbourModel(const Sequence& input)
+    NeighbourModel(const Sequence& input, const Stage& stage)
         : input_(input), linear_(LinearFiller().fill(input)), markers_(measuredMarkers()),
-          bodies_(input, linear_, markers_) {}
+          bodies_(input, linear_, markers_, stage) {}
 
-    Estimate fill() const {
+    Estimate fill(const GapLists& wanted, const Stage& stage) const {
         Estimate result{Sequence(input_.frames(), input_.markers(), input_.frameRate()),
                         std::vector<double>(input_.frames() * input_.markers(), kUnknown)};
+        double total = 0, done = 0;
+        for (const std::size_t m : markers_) total += static_cast<double>(wanted[m].size());
         for (const std::size_t m : markers_) {
-            const std::vector<Gap> gaps = findGaps(input_, m);
+            const std::vector<Gap>& gaps = wanted[m];
             if (gaps.empty()) continue;
             const std::vector<Helper> helpers = findHelpers(m);
             std::map<std::vector<std::size_t>, Predictor> learned;  // By helpers, as places in the list.
@@ -158,10 +177,14 @@ public:
                 }
                 const auto found = learned.find(visible);
                 if (found != learned.end()) return found->second;
+                stage(done / total);  // Learning takes nearly all the time.
                 return learned.emplace(visible, learn(m, helpers, visible)).first->second;
             };
             const double wander = wanderOf(m), reach = reachOf(m);
-            for (const Gap& gap : gaps) fillGap(m, gap, predictorFor, wander, reach, result);
+            for (const Gap& gap : gaps) {
+                fillGap(m, gap, predictorFor, wander, reach, result);
+                stage(++done / total);
+            }
         }
         return result;
     }
@@ -505,11 +528,11 @@ private:
 /// can share the few long measured stretches there are.
 class InterpolationErrors {
 public:
-    explicit InterpolationErrors(const Sequence& input) : input_(input) {
+    InterpolationErrors(const Sequence& input, const GapLists& wanted, const Stage& stage) : input_(input) {
         for (std::size_t m = 0; m < input.markers(); ++m) sharpness_.push_back(sharpness(m));
         std::size_t longest = 0;
         for (std::size_t m = 0; m < input.markers(); ++m) {
-            for (const Gap& gap : findGaps(input, m)) {
+            for (const Gap& gap : wanted[m]) {
                 if (gap.begin > 0 && gap.end < input.frames()) longest = std::max(longest, gap.end - gap.begin);
             }
         }
@@ -518,6 +541,7 @@ public:
             profile.span = span;
             if (!measure(profile)) break;
             profiles_.push_back(profile);
+            stage(std::min(1.0, std::log2(static_cast<double>(span) * 2) / std::log2(static_cast<double>(longest) * 4)));
             if (span >= longest) break;
         }
     }
@@ -654,10 +678,22 @@ private:
 
 }  // namespace
 
+namespace {
+
+GapLists allGaps(const Sequence& input) {
+    GapLists gaps;
+    for (std::size_t m = 0; m < input.markers(); ++m) gaps.push_back(findGaps(input, m));
+    return gaps;
+}
+
+}  // namespace
+
 void NeighbourFiller::predict(const Sequence& input, Sequence& output) const {
     output = LinearFiller().fill(input);
     if (input.frames() == 0) return;
-    const Estimate estimate = NeighbourModel(input).fill();
+    const Progress none;
+    const Stage stage(none, 0, 1);
+    const Estimate estimate = NeighbourModel(input, stage).fill(allGaps(input), stage);
     for (std::size_t t = 0; t < input.frames(); ++t) {
         for (std::size_t m = 0; m < input.markers(); ++m) {
             if (estimate.fill.valid(t, m)) output.setPoint(t, m, estimate.fill.point(t, m));
@@ -667,11 +703,15 @@ void NeighbourFiller::predict(const Sequence& input, Sequence& output) const {
 
 void BlendedFiller::predict(const Sequence& input, Sequence& output) const {
     const Sequence linear = LinearFiller().fill(input), cubic = CubicFiller().fill(input);
-    const Estimate neighbour = NeighbourModel(input).fill();
-    const InterpolationErrors errors(input);
+    GapLists wanted(input.markers());
+    if (config_.only.empty()) wanted = allGaps(input);
+    for (const FilledGap& gap : config_.only) wanted.at(gap.marker).push_back({gap.begin, gap.end});
+    const Estimate neighbour =
+        NeighbourModel(input, Stage(config_.progress, 0, 0.1)).fill(wanted, Stage(config_.progress, 0.1, 0.8));
+    const InterpolationErrors errors(input, wanted, Stage(config_.progress, 0.8, 1));
     for (std::size_t m = 0; m < input.markers(); ++m) {
         if (!linear.valid(0, m)) continue;  // Never measured.
-        for (const Gap& gap : findGaps(input, m)) {
+        for (const Gap& gap : wanted[m]) {
             const bool inside = gap.begin > 0 && gap.end < input.frames();
             for (std::size_t t = gap.begin; t < gap.end; ++t) {
                 std::array<double, 2> interpolation{kUnknown, kUnknown};

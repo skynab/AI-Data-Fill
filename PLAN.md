@@ -367,4 +367,57 @@ Phase 4 was rehearsed on [recordings of children and adolescents](https://zenodo
 - A note wrongly said markers may be computed when the rest were just empty.
 - Training picked short and long recordings equally often. Now every window is equally likely.
 
+### Use in Motive
+
+The goal is a gap-filling feature in Motive. `blended` comes first: it needs no training, works with any marker set and has no LibTorch dependency. `fillGaps` in `engine.hpp` is the interface for it, with progress, cancelling, a gap length limit, a choice of markers, and the suspicious-gap checks. Not done:
+
+- Building on Windows or Linux. Only macOS has been tried.
+- A comparison with Motive's own methods on real takes.
+- A C interface. It is needed only if Motive must load this as a library built with another compiler.
+
+### Swapped markers
+
+`findSwaps` (`swaps.hpp`) looks at each pair of markers whose paths would carry on better if exchanged, and finds the most likely stretches with a two-state Viterbi search. The evidence is how smoothly both paths run and whether the markers keep their usual distances to others. Settings were chosen on four training people.
+
+**Swaps put into the recordings of the four validation people,** two markers within 250 mm of each other, 90 fps:
+
+| Swap lasts | Found, in plain sight | Found, both unseen for 15 frames before and after |
+|---|---|---|
+| 3 frames | 90.5% | 0% |
+| 15 frames | 93.4% | 84.3% |
+| 60 frames | 99.7% | 99.5% |
+| 200 frames | 100% | 100% |
+
+Nearly all found were right to the frame. There were 6 wrong reports in 2900 trials.
+
+**The public dataset has real swaps in it.** Before any were put in, 51 were reported in 23 of the 432 validation recordings, and 169 in 60 of 432 from the four training people. In 42 of the 51 the positions leave no doubt: both markers exchange places in one frame. The other 9 are a mix of shuffles of three or more markers and doubtful cases.
+
+- So about 1 in 10 recordings had wrong data in our rehearsal, both in training and in scoring. It affects every method alike, but the scores above were not redone.
+- **Run it on the real data first,** before training.
+- A 10-minute take with 10% missing takes 16 s, and under 1 s with none missing.
+- Not done: swaps that last a whole recording (needs a template of the marker set), and one marker taking another's name while the other is lost for good.
+
+### Bone repair (prototype)
+
+Replaces the rotation of chosen bones over chosen frames (`bones.hpp`, `datafill_repair`). `learned` predicts the bad bones from the good ones with ridge regression on the same recording, then bridges what is left between the good frames either side. How much to learn, and how to bridge, is decided by trial repairs of good stretches of the recording.
+
+Scored by replacing good motion with nonsense and repairing it. The motion is the public dataset, turned into 15 bones with `datafill_susu_bones`. Settings were chosen on four training people; this is the four validation people, 400 repairs per row, seeds 1 / 2. Mean position error in mm, 100 mm out from each bone affected, at 90 fps:
+
+| | Slerp | Smooth | Learned |
+|---|---|---|---|
+| One bone, 15 frames | 4.70 / 5.74 | 3.73 / 4.01 | 3.39 / 3.83 |
+| One bone, 30 frames | 13.26 / 10.23 | 8.03 / 7.06 | 8.58 / 6.83 |
+| One bone, 60 frames | 18.50 / 20.00 | 14.56 / 15.84 | 13.17 / 13.64 |
+| One bone, 120 frames | 23.17 / 22.15 | 23.31 / 24.32 | 10.91 / 10.99 |
+| Whole chain, 15 frames | 5.66 / 5.46 | 3.83 / 3.79 | 3.76 / 3.94 |
+| Whole chain, 30 frames | 12.45 / 13.52 | 7.91 / 8.93 | 8.75 / 9.73 |
+| Whole chain, 60 frames | 29.93 / 23.96 | 22.29 / 18.12 | 20.48 / 16.86 |
+| Whole chain, 120 frames | 30.92 / 31.04 | 31.71 / 28.59 | 15.92 / 15.80 |
+
+- **Learning pays off from about 60 frames, and halves the error at 120.** Up to 30 frames it is no better than `smooth` on position, and about 10% worse for a whole chain at 30, though its angles are closer in every row.
+- **Standing in markers for bones and using `blended` was tried first and dropped.** It did not clearly beat `smooth`, and jumped more.
+- **The root is only interpolated:** 21 mm off at 60 frames and 41 to 47 at 120.
+- The bones come from a rough solve of our own, so noise and shoulder movement differ from Motive's. Recordings are short and often repeat one movement, which suits learning. Check on real takes.
+- Not done: finding bad stretches, detecting swapped markers, keeping feet planted, limiting joints to what a body can do, and reading FBX.
+
 When requesting the data, ask for a small sample file early, the answers to the questions above, and whether any gaps were already filled.

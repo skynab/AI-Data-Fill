@@ -4,6 +4,7 @@
 
 #include <filesystem>
 #include <fstream>
+#include <random>
 #include <string>
 
 namespace datafill {
@@ -14,7 +15,8 @@ public:
     TempFolder() {
         const auto* test = ::testing::UnitTest::GetInstance()->current_test_info();
         path = std::filesystem::temp_directory_path() /
-               (std::string("datafill_") + test->test_suite_name() + "_" + test->name());
+               (std::string("datafill_") + test->test_suite_name() + "_" + test->name() + "_" +
+                std::to_string(std::random_device{}()));  // Two builds can be tested at the same time.
         std::filesystem::remove_all(path);
         std::filesystem::create_directories(path);
     }
